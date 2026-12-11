@@ -18,6 +18,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 | Device | Connection | Status |
 |---|---|---|
 | **Razer Barracuda X** (2022) | USB-C 2.4 GHz dongle `1532:0550` or `1532:0552` | ✅ Tested |
+| **Razer BlackShark V3 Pro** | 2.4 GHz dongle `1532:0577` | ✅ Tested |
 | **Razer** BlackShark V2 HyperSpeed, BlackShark V2 Pro (2020 and 2023), BlackShark V3, BlackShark V3 X HyperSpeed, Kraken V4 / V4 Pro, Kraken Kitty V3 Pro, Barracuda Pro | receiver or cable | Supported |
 | **Logitech G** G533, G535, G633 / G635 / G733 / G933 / G935, G PRO / PRO X Wireless, G PRO X 2 LIGHTSPEED, G PRO X 3 LIGHTSPEED, G522 LIGHTSPEED, G930 | receiver | Supported |
 | **ASTRO** A50 (Gen 4, Gen 5), A50 X, A20 X | base station, transmitter or cable | Supported |
@@ -125,7 +126,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 - **Keyboards on SONiX dongles** don't say whether they are charging, so they show no charging sign.
 - **Receivers that several brands share.** Many cheap 2.4 GHz receivers carry the same USB IDs under unrelated products. A device on such IDs is listed once it has answered for the first time, so that nobody gets a keyboard they don't own sitting in the list as "asleep"; until then it is asked less and less often. If yours is in the table and doesn't appear, wake it up and give it a minute, and if it still doesn't, post `log.txt` in [Issues](https://github.com/qu1ncky/BatteryTray/issues).
 - **Keyboards** are asked every 5 minutes at most (some every 35), because a request can keep a keyboard from falling asleep.
-- **Razer BlackShark V3** is asked once every five minutes: asked more often, the headset drops its 2.4 GHz link. So its level can be a few minutes old.
+- **Razer BlackShark V3** and **V3 Pro** are asked once every five minutes: asked more often, the headset drops its 2.4 GHz link. So its level can be a few minutes old.
 - **ASUS ROG Omni Receiver**: a mouse and a keyboard on one receiver are listed separately.
 - **ASTRO A50** base stations must have their switch on PC, and can't be read while ASTRO Command Center is open.
 - **ATK N9 Pro** and **N9 Ultra** headsets (the first ones, not the V2) can't be read while ATK HUB is open: the two can't use the dongle at once.
