@@ -280,18 +280,11 @@ export component GeneralPage inherits Page {
             }
         }
     }
-    HorizontalLayout {
+    VerticalLayout {
         padding-top: 14px;
         padding-left: 2px;
-        spacing: 8px;
-        alignment: start;
         SectionHeader {
             text: T.t("desktop.header");
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            alignment: center;
-            NewBadge { }
         }
     }
     // The whole row opens the widgets' screen (widgets.slint)
@@ -733,19 +726,11 @@ export component RemindersPage inherits Page {
             }
         }
     }
-    // The sounds are new in 2.4.0: the badge goes in the next version
-    HorizontalLayout {
+    VerticalLayout {
         padding-top: 14px;
         padding-left: 2px;
-        spacing: 8px;
-        alignment: start;
         SectionHeader {
             text: T.t("sounds.header");
-            vertical-alignment: center;
-        }
-        VerticalLayout {
-            alignment: center;
-            NewBadge { }
         }
     }
     Card {
