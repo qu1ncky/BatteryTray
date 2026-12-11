@@ -1,20 +1,22 @@
 //! Razer wireless headsets. None of them speaks the 90-byte report of Razer's mice and keyboards; there are four
 //! protocols here, each read-only as used.
 //!
-//! Report 02 - BlackShark V2 HyperSpeed, Kraken V4, Kraken V4 Pro, Kraken Kitty V3 Pro, BlackShark V3. An output
+//! Report 02 - BlackShark V2 HyperSpeed, Kraken V4, Kraken V4 Pro, Kraken Kitty V3 Pro, BlackShark V3 / V3 Pro. An output
 //! report of 64 bytes on a vendor collection with 64-byte reports (FF14:0001; FF00:0001 on the Kraken V4 Pro's hub),
 //! answered by input report 02:
 //!   request  02 00 SS 00 00 00 04 00 00 RR CC ..            [62] XOR of bytes 0..61
-//!   reply    02 TT SS 00 00 00 LL 00 xx RR CC 01 NN VV ..   [62] XOR of bytes 1..61 (BlackShark V3: of 0..61)
+//!   reply    02 TT SS 00 00 00 LL 00 xx RR CC 01 NN VV ..   [62] XOR of bytes 1..61 (BlackShark V3, V3 Pro: of 0..61)
 //! SS is 60; the BlackShark V2 HyperSpeed counts requests in its low five bits and the reply echoes it. RR is 80 for
 //! the headset behind a receiver, 00 for a headset on its own cable and for the receiver itself. CC: 21 the battery
 //! in percent, 2A charging (0 / 1). TT 02 = done (01, 03 busy), NN the number of value bytes, LL 4 + NN. With 02 in
 //! place of the 01 the frame is the headset reporting by itself, which is not an answer. A receiver whose headset is
 //! off stays silent or answers FF. Commands with the top bit set write settings; none is sent. The BlackShark V3
-//! loses its 2.4 GHz link when it is asked every few seconds, so it has a provider of its own that asks every five
-//! minutes (see `BlackSharkV3Provider`).
+//! loses its 2.4 GHz link when it is asked every few seconds, so it and the V3 Pro have a provider of their own that
+//! asks every five minutes (see `BlackSharkV3Provider`). The V3 Pro's battery request carries one argument byte (00),
+//! so its LL is 05; its other frames are the V3's.
 //! Facts: OpenRazer pull requests #2974 (driver/razerblacksharkv2_protocol.h and its validation record), #2794
-//! (driver/razerkraken_driver.c) and #2882 (kraken_v4.py); razer-blackshark-v2-hyperspeed-webhid (README);
+//! (driver/razerkraken_driver.c, docs/v3_pro_protocol.md) and #2882 (kraken_v4.py); razer-blackshark-v2-hyperspeed-webhid
+//! (README);
 //! razer-kraken-v4-pro-linux (docs/PROTOCOL.md); HeadsetControl pull request #587 (RAZER_KRAKEN_V4_PROTOCOL.md,
 //! frames captured from Synapse 4); HaloBattery (providers/blackshark_v3.py, a Synapse capture of the V3);
 //! Wireless-Device-Battery-Monitor (src/drivers/razer_headset.cpp, and the collections its users reported).
@@ -46,7 +48,7 @@
 //! (razer_headset.cpp, barracuda_pro.cpp), HeadsetControl (the reply layout, razer_blackshark_v2_pro_ps.hpp).
 //!
 //! Own implementation. Not yet verified on hardware by this project, which is why the first exchange with each
-//! headset goes to the log.
+//! headset goes to the log; the BlackShark V3 Pro (1532:0577) has been, on macOS.
 
 use super::{off, off_because, on, Io, Spec, State};
 use crate::hid::{self, HidDevice, HidInfo};
@@ -190,10 +192,16 @@ fn is_report_02_collection(i: &HidInfo) -> bool {
 
 /// A read request: `route` is HEADSET or DIRECT, `sequence` goes into the low five bits of byte 2.
 pub fn frame(route: u8, command: u8, sequence: u8) -> Vec<u8> {
+    padded_frame(route, command, sequence, 0)
+}
+
+/// A read request that announces `zeros` argument bytes after the command, all of them 00: the BlackShark V3 Pro
+/// answers its battery request only with one (OpenRazer pull request #2794, `razer_blackshark_v3_battery_query`).
+pub fn padded_frame(route: u8, command: u8, sequence: u8, zeros: u8) -> Vec<u8> {
     let mut frame = vec![0u8; 64];
     frame[0] = 0x02;
     frame[2] = 0x60 | (sequence & 0x1F);
-    frame[6] = 0x04;
+    frame[6] = 0x04 + zeros;
     frame[9] = route;
     frame[10] = command;
     frame[62] = xor(&frame[..62]);
@@ -220,8 +228,12 @@ pub fn answer_value(d: &[u8]) -> Option<u8> {
 }
 
 fn get(io: &mut Io, route: u8, command: u8, counting: bool) -> sys::Result<Option<u8>> {
+    get_padded(io, route, command, 0, counting)
+}
+
+fn get_padded(io: &mut Io, route: u8, command: u8, zeros: u8, counting: bool) -> sys::Result<Option<u8>> {
     for _ in 0..2 {
-        let request = frame(route, command, if counting { counter() } else { 0 });
+        let request = padded_frame(route, command, if counting { counter() } else { 0 }, zeros);
         // Volume keys, the mute switch and the headset's own reports arrive on the same collection
         let Some(answer) = io.ask(&request, |d| is_answer(d, &request), 16, false)? else { return Ok(None) };
         match answer[1] {
@@ -257,8 +269,9 @@ fn report_02(io: &mut Io, cable: bool, counting: bool, cable_charges: bool) -> s
 /// The four frames Synapse sends on a connection, in its order. The first two go to the receiver itself (its
 /// firmware version, its idea of the charging state) and only wake the channel: without them the receiver doesn't
 /// pass the others on. The third is the charging state of the headset, the fourth its battery. All are reads, and
-/// no more than these go over the radio.
-fn blackshark_v3(io: &mut Io) -> sys::Result<State> {
+/// no more than these go over the radio. The V3 Pro is woken the same way (OpenRazer pull request #2794,
+/// `razer_blackshark_v3_handshake`, run for both).
+fn blackshark_v3(io: &mut Io, model: &BlackSharkV3Model) -> sys::Result<State> {
     for command in [FIRMWARE, CHARGING] {
         if !io.send(&frame(DIRECT, command, 0))? {
             return Ok(off());
@@ -268,34 +281,57 @@ fn blackshark_v3(io: &mut Io) -> sys::Result<State> {
     io.set_timeout(300);
     let charging = get(io, HEADSET, CHARGING, false)?;
     io.set_timeout(600);
-    let mut level = get(io, HEADSET, BATTERY, false)?;
+    let mut level = get_padded(io, HEADSET, BATTERY, model.battery_zeros, false)?;
     if level == Some(NOT_READY) {
         // The link is still coming up: once more after the pause OpenRazer's driver leaves
         sleep_ms(700);
-        level = get(io, HEADSET, BATTERY, false)?;
+        level = get_padded(io, HEADSET, BATTERY, model.battery_zeros, false)?;
     }
     let Some(level) = level.filter(|&level| level <= 100) else { return Ok(off()) };
     Ok(report_02_state(level, charging, false))
 }
 
-const V3_PID: u16 = 0x057A;
-const V3_NAME: &str = "Razer BlackShark V3";
+/// A headset of the BlackShark V3 family, read on its 2.4 GHz receiver.
+pub struct BlackSharkV3Model {
+    pid: u16,
+    name: &'static str,
+    id: &'static str,
+    /// Zero argument bytes the battery request carries (see `padded_frame`).
+    battery_zeros: u8,
+}
 
-/// The BlackShark V3 on its receiver (1532:057A). The frames are the report 02 ones above, but this headset must
-/// not be asked like the others: OpenRazer's daemon asked for the battery every 2 s and the 2.4 GHz link kept
-/// dropping, the headset switching itself off and on. Its driver now asks once per connection and the two Windows
+pub static BLACKSHARK_V3: BlackSharkV3Model =
+    BlackSharkV3Model { pid: 0x057A, name: "Razer BlackShark V3", id: "headset:razer-blackshark-v3", battery_zeros: 0 };
+
+/// Same receiver protocol and wake sequence as the V3; only the battery request differs. The V3 Pro answers on its
+/// own (OpenRazer measured about 40 ms), but OpenRazer's driver reads it from a cache filled once per connection, as
+/// it does the V3, so it is asked as rarely.
+pub static BLACKSHARK_V3_PRO: BlackSharkV3Model = BlackSharkV3Model {
+    pid: 0x0577,
+    name: "Razer BlackShark V3 Pro",
+    id: "headset:razer-blackshark-v3-pro",
+    battery_zeros: 1,
+};
+
+/// A BlackShark V3 (1532:057A) or V3 Pro (1532:0577) on its receiver. The frames are the report 02 ones above, but
+/// this headset must not be asked like the others: OpenRazer's daemon asked for the battery every 2 s and the
+/// 2.4 GHz link kept dropping, the headset switching itself off and on. Its driver now asks once per connection and the two Windows
 /// tools that read it ask every five minutes, so this asks every five minutes too, and a poll that comes sooner
 /// ("refresh now") gets the last reading back, with the time it was taken. That is also how long a headset that
 /// was switched off can stay listed with its last level. A receiver that didn't answer is asked again after a
 /// minute, as Wireless-Device-Battery-Monitor does.
-/// The V3 Pro, the Xbox editions and the cable IDs are left out: the sources disagree on their request.
-#[derive(Default)]
+/// The Xbox editions and the cable IDs (V3 0579, V3 Pro 0576) are left out: the sources disagree on their request.
 pub struct BlackSharkV3Provider {
+    model: &'static BlackSharkV3Model,
     asked: Option<(Instant, DeviceReading)>,
     logged: HashSet<bool>,
 }
 
 impl BlackSharkV3Provider {
+    pub fn new(model: &'static BlackSharkV3Model) -> Self {
+        Self { model, asked: None, logged: HashSet::new() }
+    }
+
     /// How long to leave the headset alone after an answer, or after none.
     fn interval(online: bool) -> Duration {
         secs(if online { 5 * 60 } else { 60 })
@@ -311,7 +347,9 @@ impl BlackSharkV3Provider {
             return;
         }
         log::write(&format!(
-            "{V3_NAME} {RAZER:04x}:{V3_PID:04x}: found {}, {} HID collections",
+            "{} {RAZER:04x}:{:04x}: found {}, {} HID collections",
+            self.model.name,
+            self.model.pid,
             if online { "on" } else { "off" },
             collections.len()
         ));
@@ -324,11 +362,12 @@ impl BlackSharkV3Provider {
 
 impl Provider for BlackSharkV3Provider {
     fn name(&self) -> &'static str {
-        V3_NAME
+        self.model.name
     }
 
     fn poll(&mut self) -> Vec<DeviceReading> {
-        let collections = hid::enumerate(|v, p| v == RAZER && p == V3_PID);
+        let model = self.model;
+        let collections = hid::enumerate(|v, p| v == RAZER && p == model.pid);
         if collections.is_empty() {
             self.asked = None; // receiver unplugged
             return Vec::new();
@@ -342,7 +381,7 @@ impl Provider for BlackSharkV3Provider {
         let state = match collection {
             None => off_because(no_link_reason(&collections)),
             Some(info) => {
-                let result = HidDevice::open(info).and_then(|dev| blackshark_v3(&mut Io::new(dev, &mut trace)));
+                let result = HidDevice::open(info).and_then(|dev| blackshark_v3(&mut Io::new(dev, &mut trace), model));
                 result.unwrap_or_else(|e| {
                     trace.push(format!("error: {e}"));
                     off_because(tf("d.error", &[&e]))
@@ -356,7 +395,7 @@ impl Provider for BlackSharkV3Provider {
             level: state.level,
             charging: state.charging,
             detail: state.detail.as_deref().map(t),
-            ..DeviceReading::new("headset:razer-blackshark-v3", V3_NAME, DeviceKind::Headset, t("via.24"))
+            ..DeviceReading::new(model.id, model.name, DeviceKind::Headset, t("via.24"))
         };
         self.asked = Some((Instant::now(), reading.clone()));
         vec![reading]
@@ -750,12 +789,45 @@ mod tests {
     fn blackshark_v3_is_left_alone_for_five_minutes_after_an_answer() {
         assert_eq!(BlackSharkV3Provider::interval(true), secs(300));
         assert_eq!(BlackSharkV3Provider::interval(false), secs(60));
-        let reading = DeviceReading { online: true, ..DeviceReading::default() };
-        let provider = BlackSharkV3Provider { asked: Some((Instant::now(), reading)), ..Default::default() };
-        assert!(provider.wait() > secs(290));
-        assert!(provider.delay(&[]) > secs(290));
-        assert_eq!(BlackSharkV3Provider::default().wait(), Duration::ZERO);
-        assert_eq!(BlackSharkV3Provider::default().delay(&[]), secs(30));
+        for model in [&BLACKSHARK_V3, &BLACKSHARK_V3_PRO] {
+            let reading = DeviceReading { online: true, ..DeviceReading::default() };
+            let provider =
+                BlackSharkV3Provider { asked: Some((Instant::now(), reading)), ..BlackSharkV3Provider::new(model) };
+            assert!(provider.wait() > secs(290));
+            assert!(provider.delay(&[]) > secs(290));
+            assert_eq!(BlackSharkV3Provider::new(model).wait(), Duration::ZERO);
+            assert_eq!(BlackSharkV3Provider::new(model).delay(&[]), secs(30));
+        }
+    }
+
+    // ---- BlackShark V3 Pro (OpenRazer pull request #2794: razer_blackshark_v3pro_build with the arguments [00]) ----
+
+    #[test]
+    fn blackshark_v3_pro_battery_request_carries_one_zero_argument() {
+        let request = padded_frame(HEADSET, BATTERY, 0, BLACKSHARK_V3_PRO.battery_zeros);
+        assert_eq!(request, report("02 00 60 00 00 00 05 00 00 80 21 00 00 00", 0xC6));
+        // The V3's stays the bare one, and the Pro's charging request is the V3's
+        assert_eq!(padded_frame(HEADSET, BATTERY, 0, BLACKSHARK_V3.battery_zeros), frame(HEADSET, BATTERY, 0));
+        assert_eq!(padded_frame(HEADSET, CHARGING, 0, 0), report("02 00 60 00 00 00 04 00 00 80 2a", 0xCC));
+    }
+
+    #[test]
+    fn blackshark_v3_pro_answers_as_the_v3_does() {
+        // Read from a V3 Pro on its receiver (1532:0577) on macOS: 97%, not charging. The checksum counts the
+        // report ID in, as the V3's does
+        let battery = report("02 02 60 00 00 00 05 00 00 80 21 01 01 61", 0xA5);
+        assert!(is_answer(&battery, &padded_frame(HEADSET, BATTERY, 0, 1)));
+        assert_eq!(answer_value(&battery), Some(97));
+        let charging = report("02 02 60 00 00 00 05 00 00 80 2a 01 01 00", 0xCF);
+        assert!(is_answer(&charging, &frame(HEADSET, CHARGING, 0)));
+        assert_eq!(report_02_state(97, answer_value(&charging), false), state(true, Some(97), false));
+    }
+
+    #[test]
+    fn blackshark_v3_models_are_told_apart() {
+        assert_ne!(BLACKSHARK_V3.pid, BLACKSHARK_V3_PRO.pid);
+        assert_ne!(BLACKSHARK_V3.id, BLACKSHARK_V3_PRO.id);
+        assert_eq!(BlackSharkV3Provider::new(&BLACKSHARK_V3_PRO).name(), "Razer BlackShark V3 Pro");
     }
 
     // ---- BlackShark V3 X ----

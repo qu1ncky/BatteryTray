@@ -18,6 +18,7 @@
 | 设备 | 连接方式 | 状态 |
 |---|---|---|
 | **Razer Barracuda X**（2022） | USB-C 2.4 GHz 接收器 `1532:0550` 或 `1532:0552` | ✅ 已测试 |
+| **Razer BlackShark V3 Pro** | 2.4 GHz 接收器 `1532:0577` | ✅ 已测试 |
 | **Razer** BlackShark V2 HyperSpeed、BlackShark V2 Pro（2020 和 2023）、BlackShark V3、BlackShark V3 X HyperSpeed、Kraken V4 / V4 Pro、Kraken Kitty V3 Pro、Barracuda Pro | 接收器或数据线 | 支持 |
 | **Logitech G** G533、G535、G633 / G635 / G733 / G933 / G935、G PRO / PRO X Wireless、G PRO X 2 LIGHTSPEED、G PRO X 3 LIGHTSPEED、G522 LIGHTSPEED、G930 | 接收器 | 支持 |
 | **ASTRO** A50（Gen 4、Gen 5）、A50 X、A20 X | 基座、发射器或数据线 | 支持 |
@@ -125,7 +126,7 @@
 - **使用 SONiX 接收器的键盘**不报告是否在充电，所以没有充电标志。
 - **多个品牌共用的接收器**。许多廉价 2.4 GHz 接收器在毫不相关的产品中使用相同的 USB ID。使用这类 ID 的设备在第一次回复后才会出现在列表中，以免有人的列表里出现一把自己并没有的“休眠”键盘；在此之前，询问它的间隔会越来越长。如果你的设备在表中却没有出现，请唤醒它并等一分钟；如果仍然没有，请把 `log.txt` 发到 [Issues](https://github.com/qu1ncky/BatteryTray/issues)。
 - **键盘**最多每 5 分钟询问一次（有些每 35 分钟一次），因为询问可能让键盘无法进入休眠。
-- **Razer BlackShark V3** 每五分钟询问一次：询问更频繁时，耳机会断开 2.4 GHz 连接。因此它的电量可能是几分钟前的。
+- **Razer BlackShark V3** 和 **V3 Pro** 每五分钟询问一次：询问更频繁时，耳机会断开 2.4 GHz 连接。因此它的电量可能是几分钟前的。
 - **ASUS ROG Omni Receiver**：同一接收器上的鼠标和键盘会分别列出。
 - **ASTRO A50** 基座的开关必须拨到 PC，并且在 ASTRO Command Center 打开时无法读取。
 - **ATK N9 Pro、N9 Ultra** 耳机（初代，不含 V2）在 ATK HUB 打开时无法读取：两者不能同时使用接收器。

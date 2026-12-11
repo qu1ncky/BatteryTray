@@ -78,7 +78,8 @@ pub fn create(state: &Arc<StateStore>) -> Vec<Box<dyn Provider>> {
         Box::new(sonix_keyboard::SonixKeyboardProvider::new(state.clone())),
         Box::new(razer_peripheral::RazerPeripheralProvider),
         Box::new(devices::TableProvider::headsets().remembering(state.clone())),
-        Box::new(devices::razer_audio::BlackSharkV3Provider::default()),
+        Box::new(devices::razer_audio::BlackSharkV3Provider::new(&devices::razer_audio::BLACKSHARK_V3)),
+        Box::new(devices::razer_audio::BlackSharkV3Provider::new(&devices::razer_audio::BLACKSHARK_V3_PRO)),
         Box::new(devices::usb_headsets::Pulse3dProvider::default()),
         Box::new(devices::TableProvider::peripherals().remembering(state.clone())),
         // After the tables: for an Id both give, the list takes the reading of the later provider, and a device
