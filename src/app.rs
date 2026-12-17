@@ -437,6 +437,9 @@ impl App {
     }
 
     pub fn close_main(&mut self) {
+        if self.keep_window_place() {
+            self.save_later();
+        }
         self.main = None;
         self.overlay.suspended = false;
         // What the window was playing or saying about a sound goes with it
@@ -446,6 +449,16 @@ impl App {
         self.sound_refused = None;
         self.sync_window_open();
         self.update_strip();
+    }
+
+    /// The main window opens again where the user leaves it. One that was neither moved nor resized changes nothing:
+    /// a window brought back from a screen that is gone returns there with the screen.
+    fn keep_window_place(&mut self) -> bool {
+        let moved = self.main.as_ref().and_then(MainView::moved_to);
+        if moved.is_some() {
+            self.settings.main_window = moved;
+        }
+        moved.is_some()
     }
 
     /// The main window's handle while it is open: the owner of a dialog opened from it.
@@ -1231,6 +1244,7 @@ impl App {
         }
         self.updates = None;
         self.state.save();
+        self.keep_window_place();
         self.settings.save();
         self.close_alert();
         self.test_alert = None;
