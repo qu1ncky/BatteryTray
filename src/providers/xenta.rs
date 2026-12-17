@@ -47,8 +47,8 @@ const RECEIVER_PID: u16 = 0xFA60;
 const RECEIVER_8K_PID: u16 = 0xFA65;
 const RECEIVER_PIDS: [u16; 2] = [RECEIVER_PID, RECEIVER_8K_PID];
 /// The mouse on its USB cable: FA55 is the X11, 2155 the mouse of Attack-Shark-Battery-KDE, FA71 the Delux M600 Pro,
-/// 2126 the X8 Pro, 2015 the IO Nova SE.
-const WIRED_PIDS: [u16; 5] = [0xFA55, 0x2155, 0xFA71, 0x2126, 0x2015];
+/// 2126 the X8 Pro, 2015 the IO Nova SE, 212C the G3 Pro.
+const WIRED_PIDS: [u16; 6] = [0xFA55, 0x2155, 0xFA71, 0x2126, 0x2015, 0x212C];
 const STATUS_PAGE: u16 = 0x000A;
 /// Where one firmware of the 8K receiver sends its frames.
 const VENDOR_STATUS: (u16, u16) = (0xFF00, 0x0001);
@@ -77,6 +77,7 @@ const MODELS: &[(u8, &str, bool)] = &[
     (0x07, "Attack Shark X11 SE", false),
     (0x08, "Attack Shark X8 Pro", false),
     (0x24, "Attack Shark V6", false),
+    (0x0E, "Attack Shark G3 Pro", false),
     (0x20, "Delux M600 Pro", false),
     (0x30, "Delux M900 Pro", false),
     (0x50, "Delux M900 Pro", false),
@@ -101,7 +102,6 @@ const MODELS: &[(u8, &str, bool)] = &[
     (0x02, "Attack Shark X8 SE", false),
     (0x06, "Attack Shark X8 Plus", false),
     (0xEA, "Attack Shark V3", false),
-    (0x0E, "Attack Shark G3 Pro", false),
     (0x3D, "Delux M900 Mini", false),
     (0x41, "Inphic IN6", false),
     (0x92, "Inphic IN6 SE", false),
@@ -133,7 +133,7 @@ fn brand(code: u8) -> Option<&'static str> {
 /// shared by several brands.
 fn default_name(pid: u16) -> String {
     match pid {
-        0xFA55 | 0x2155 | 0x2126 => DEVICE_NAME.to_string(),
+        0xFA55 | 0x2155 | 0x2126 | 0x212C => DEVICE_NAME.to_string(),
         0xFA71 => "Delux".to_string(),
         _ => t("name.mouse"),
     }
@@ -639,6 +639,9 @@ mod tests {
         // An IO Nova SE on its receiver and on its cable, at 100% both times
         assert_eq!(parse(&[3, 0x47, 0x40, 1, 0x64]), Some((0x47, on_battery(100))));
         assert_eq!(parse(&[3, 0x47, 0x40, 3, 0x64]), Some((0x47, Some(Battery { on_power: true, level: None }))));
+        // An Attack Shark G3 Pro on its receiver (64%) and on its cable (71%, charging)
+        assert_eq!(parse(&[3, 0x0E, 0x40, 1, 0x40]), Some((0x0E, on_battery(64))));
+        assert_eq!(parse(&[3, 0x0E, 0x40, 3, 0x47]), Some((0x0E, Some(Battery { on_power: true, level: None }))));
     }
 
     #[test]
@@ -667,6 +670,7 @@ mod tests {
         // The mice whose levels owners have read keep their low ones
         assert_eq!(parse(&[3, 0x55, 0x40, 1, 6]), Some((0x55, on_battery(Some(6)))));
         assert_eq!(parse(&[3, 0x08, 0x40, 1, 10]), Some((0x08, on_battery(Some(10)))));
+        assert_eq!(parse(&[3, 0x0E, 0x40, 1, 6]), Some((0x0E, on_battery(Some(6)))));
         // So does the IO Nova SE: it held 100 frame after frame, which a mouse counting in tens doesn't
         assert_eq!(parse(&[3, 0x47, 0x40, 1, 6]), Some((0x47, on_battery(Some(6)))));
         // The web driver's X6 may count in tens like the 0x10 one
@@ -709,12 +713,15 @@ mod tests {
         assert_eq!(name(RECEIVER_PID, &on(0xC2)), "FURYCUBE");
         assert_eq!(name(RECEIVER_PID, &on(0xBC)), "MAMBASNAKE");
         assert_eq!(name(RECEIVER_PID, &on(0x47)), "IO Nova");
-        // Before a code has come, and for a code nobody knows: the receivers are shared, FA55 is Attack Shark's own
+        assert_eq!(name(RECEIVER_PID, &on(0x0E)), "Attack Shark");
+        // Before a code has come, and for a code nobody knows: the receivers are shared,
+        // FA55 and 212C are Attack Shark's own
         let quiet = Status { running: true, online: false, code: None, battery: None, error: None };
         assert_eq!(name(RECEIVER_PID, &quiet), "Mouse");
         assert_eq!(name(RECEIVER_8K_PID, &quiet), "Mouse");
         assert_eq!(name(RECEIVER_PID, &on(0x7F)), "Mouse");
         assert_eq!(name(0xFA55, &quiet), "Attack Shark");
+        assert_eq!(name(0x212C, &quiet), "Attack Shark");
     }
 
     #[test]
@@ -806,5 +813,39 @@ mod tests {
         let readings = p.build(&receivers[1..], &[(0x2126, charging(0x08))], false);
         assert_eq!(readings.len(), 2);
         assert_eq!((readings[1].id.as_str(), readings[1].charging), ("xenta:1d57:2126", true));
+    }
+
+    #[test]
+    fn g3_pro_on_the_cable_takes_over_the_quiet_receiver_slot() {
+        assert!(WIRED_PIDS.contains(&0x212C));
+        let p = XentaReceiverProvider::new(Arc::new(StateStore::empty()));
+        let quiet = Status { running: true, online: false, code: None, battery: None, error: None };
+        let charging = Status {
+            running: true,
+            online: true,
+            code: Some(0x0E),
+            battery: Some(Battery { on_power: true, level: None }),
+            error: None,
+        };
+        let readings = p.build(&[(RECEIVER_PID, quiet.clone())], &[(0x212C, charging.clone())], false);
+        assert_eq!(readings.len(), 1);
+        assert_eq!(readings[0].id, RECEIVER_ID);
+        assert_eq!(readings[0].name, "Attack Shark");
+        assert_eq!(readings[0].via, t("via.cable"));
+        assert_eq!(readings[0].detail, Some(t("d.cableHidden")));
+        assert!(readings[0].online && readings[0].charging && readings[0].level.is_none());
+
+        let standalone = p.build(&[], &[(0x212C, charging.clone())], false);
+        assert_eq!(standalone.len(), 1);
+        assert_eq!(standalone[0].id, "xenta:1d57:212c");
+        assert_eq!(standalone[0].name, "Attack Shark");
+        assert_eq!(standalone[0].via, t("via.cable"));
+        assert_eq!(standalone[0].detail, Some(t("d.cableHidden")));
+        assert!(standalone[0].online && standalone[0].charging && standalone[0].level.is_none());
+
+        let other = p.build(&[(RECEIVER_8K_PID, quiet)], &[(0x212C, charging)], false);
+        assert_eq!(other.len(), 2);
+        assert_eq!((other[0].id.as_str(), other[0].online), ("xenta:1d57:fa65", false));
+        assert_eq!((other[1].id.as_str(), other[1].charging), ("xenta:1d57:212c", true));
     }
 }
