@@ -15,6 +15,7 @@
 - Connected devices as cards with their percentage and charging state; the ones that are off with their last known level and when it was seen.
 - Each device's **⋯** menu renames it, pins it to the top, hides it under "Hidden" (an eye button brings it back) or gives it reminder levels of its own. On Windows it also gives the device another icon: a headset, a mouse, a keyboard or a gamepad, or a picture of your own.
 - Drag a card to change the order; the menu bar, the taskbar and the overlay follow it.
+- On Windows the window opens where you left it, at the size you gave it.
 - New devices show up by themselves within seconds of being connected; "Refresh battery levels" looks right away.
 
 ## Reminders

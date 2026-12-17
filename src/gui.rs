@@ -6,12 +6,14 @@
 //! drawn until it is given an opacity, so they stay unseen until `set_alpha` - once they stand where they belong.
 
 use crate::loc;
+use crate::settings::WindowPlace;
 use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::ComponentHandle;
 use std::cell::Cell;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
@@ -427,6 +429,101 @@ unsafe fn work_area(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> RECT {
     }
 }
 
+/// A window's frame at 100%: both side borders, the title bar with the bottom border. Windows draws the borders
+/// see-through.
+const FRAME: (f32, f32) = (16.0, 39.0);
+const TITLE_BAR: f32 = 31.0;
+
+/// Where a window stands, for opening it there again. A maximized or minimized one: where it goes back to from that.
+pub fn place_of(window: &slint::Window) -> Option<WindowPlace> {
+    use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, IsIconic, IsZoomed, GWL_STYLE, WINDOWPLACEMENT, WINDOW_EX_STYLE, WINDOW_STYLE, WS_MAXIMIZE,
+        WS_MINIMIZE,
+    };
+    let hwnd = hwnd(window)?;
+    let (mut outer, scale) = window_rect(window)?;
+    let mut frame = RECT::default();
+    unsafe {
+        if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
+            let mut placement =
+                WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(hwnd, &mut placement).ok()?;
+            outer = placement.rcNormalPosition;
+            // Windows counts this one from the work area's corner, not the screen's: a taskbar at the top or on the
+            // left makes the difference
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(MonitorFromRect(&outer, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                let (dx, dy) = (info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top);
+                outer.left += dx;
+                outer.right += dx;
+                outer.top += dy;
+                outer.bottom += dy;
+            }
+        }
+        let style = WINDOW_STYLE(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & !(WS_MAXIMIZE.0 | WS_MINIMIZE.0));
+        let ex_style = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+        AdjustWindowRectExForDpi(&mut frame, style, false, ex_style, (scale * 96.0).round() as u32).ok()?;
+    }
+    let inside = |outer: i32, frame: i32| ((outer - frame) as f32 / scale).round() as i32;
+    Some(WindowPlace {
+        x: outer.left,
+        y: outer.top,
+        width: inside(outer.right - outer.left, frame.right - frame.left),
+        height: inside(outer.bottom - outer.top, frame.bottom - frame.top),
+    })
+}
+
+/// Two places a user would call the same: a size comes back from the screen's pixels rounded.
+pub fn same_place(a: WindowPlace, b: WindowPlace) -> bool {
+    (a.x, a.y) == (b.x, b.y) && (a.width - b.width).abs() <= 1 && (a.height - b.height).abs() <= 1
+}
+
+/// Where a window of this size opens at first: the bottom right corner, near the tray icon.
+pub fn corner_place(width: i32, height: i32) -> WindowPlace {
+    let (area, scale) = primary_monitor();
+    let (w, h) = ((width as f32 + 16.0) * scale, (height as f32 + 40.0) * scale);
+    let margin = (12.0 * scale) as i32;
+    WindowPlace { x: area.right - w as i32 - margin, y: area.bottom - h as i32 - margin, width, height }
+}
+
+/// A place as it can be opened now: the screens may be others than when the window was left there.
+pub fn fit_place(place: WindowPlace) -> WindowPlace {
+    let (work, scale) = unsafe {
+        let scale = scale_of(MonitorFromPoint(POINT { x: place.x, y: place.y }, MONITOR_DEFAULTTONEAREST));
+        // The screen that has the title bar
+        let title = RECT {
+            left: place.x,
+            top: place.y,
+            right: place.x.saturating_add((place.width as f32 * scale) as i32),
+            bottom: place.y.saturating_add((TITLE_BAR * scale) as i32),
+        };
+        let monitor = MonitorFromRect(&title, MONITOR_DEFAULTTONEAREST);
+        (work_area(monitor), scale_of(monitor))
+    };
+    fit(place, work, scale)
+}
+
+/// A window whose title bar can be taken by the mouse opens right where it was left, also partly past the screen's
+/// edge. Another one (its screen is gone) comes back whole, and so does one larger than the screen is now, cut to it.
+fn fit(place: WindowPlace, work: RECT, scale: f32) -> WindowPlace {
+    // The see-through borders may be past the edges: they are when Windows snaps a window to a side
+    let width = place.width.min(((work.right - work.left) as f32 / scale) as i32);
+    let height = place.height.min(((work.bottom - work.top) as f32 / scale - TITLE_BAR) as i32);
+    let (w, h) = (((width as f32 + FRAME.0) * scale) as i32, ((height as f32 + FRAME.1) * scale) as i32);
+    let seen = place.x.saturating_add(w).min(work.right).saturating_sub(place.x.max(work.left));
+    let in_reach = (width, height) == (place.width, place.height)
+        && seen >= (100.0 * scale) as i32
+        && place.y >= work.top
+        && place.y.saturating_add((TITLE_BAR * scale) as i32) <= work.bottom;
+    let (x, y) = if in_reach {
+        (place.x, place.y)
+    } else {
+        (place.x.min(work.right - w).max(work.left), place.y.min(work.bottom - h).max(work.top))
+    };
+    WindowPlace { x, y, width, height }
+}
+
 /// Opens a component's window and brings it to the front (the app was asked to by a click or a second launch).
 pub fn show_and_activate<C: ComponentHandle>(component: &C) {
     let _ = component.show();
@@ -457,5 +554,52 @@ mod tests {
     #[test]
     fn a_window_in_its_colours_is_at_one_end_of_the_mix() {
         assert_eq!((mix_of(false), mix_of(true)), (0.0, 1.0));
+    }
+
+    const SCREEN: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+
+    fn place(x: i32, y: i32, width: i32, height: i32) -> WindowPlace {
+        WindowPlace { x, y, width, height }
+    }
+
+    #[test]
+    fn a_window_opens_right_where_it_was_left() {
+        // Small, anywhere on the screen, on a screen left of the primary one, and partly past an edge
+        for left in [place(700, 200, 440, 430), place(0, 0, 440, 640), place(1700, 900, 440, 430)] {
+            assert_eq!(fit(left, SCREEN, 1.0), left);
+        }
+        let second = RECT { left: -2560, top: -200, right: 0, bottom: 1240 };
+        assert_eq!(fit(place(-2000, -150, 440, 430), second, 1.25), place(-2000, -150, 440, 430));
+        // Snapped to the left half: its see-through border is past the edge
+        assert_eq!(fit(place(-7, 0, 958, 1008), SCREEN, 1.0), place(-7, 0, 958, 1008));
+    }
+
+    #[test]
+    fn a_window_out_of_reach_comes_back_whole() {
+        // Its screen is gone: the nearest one's edge
+        assert_eq!(fit(place(2500, 300, 440, 430), SCREEN, 1.0), place(1920 - 456, 300, 440, 430));
+        assert_eq!(fit(place(-3000, 2000, 440, 430), SCREEN, 1.0), place(0, 1040 - 469, 440, 430));
+        // The title bar above the screen, or under the taskbar
+        assert_eq!(fit(place(700, -30, 440, 430), SCREEN, 1.0).y, 0);
+        assert_eq!(fit(place(700, 1030, 440, 430), SCREEN, 1.0).y, 1040 - 469);
+        // Numbers nobody's screen has
+        assert_eq!(fit(place(i32::MIN, i32::MAX, i32::MAX, 430), SCREEN, 1.0), place(0, 1040 - 469, 1920, 430));
+    }
+
+    #[test]
+    fn a_window_is_no_larger_than_the_screen() {
+        // Left on a larger screen: cut to this one and whole on it
+        assert_eq!(fit(place(700, 100, 440, 1300), SCREEN, 1.0), place(700, 0, 440, 1009));
+        // 1920 x 1080 at 150%: the window as it opens at first just fits above the taskbar, from the very top
+        let work = RECT { left: 0, top: 0, right: 1920, bottom: 1008 };
+        let first = place(1920 - 684 - 18, 1008 - 1020 - 18, 440, 640);
+        assert_eq!(fit(first, work, 1.5), place(1218, 0, 440, 640));
+    }
+
+    #[test]
+    fn a_size_rounded_on_the_way_is_the_same_place() {
+        assert!(same_place(place(10, 20, 440, 640), place(10, 20, 441, 639)));
+        assert!(!same_place(place(10, 20, 440, 640), place(11, 20, 440, 640)));
+        assert!(!same_place(place(10, 20, 440, 640), place(10, 20, 440, 600)));
     }
 }
