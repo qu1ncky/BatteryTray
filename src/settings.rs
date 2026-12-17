@@ -108,6 +108,20 @@ impl DesktopWidget {
         Self { kind, size, colorful: true, x: None, y: None }
     }
 }
+
+/// Where the main window was left on Windows, and how large.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct WindowPlace {
+    /// Its left top on the screen, in pixels
+    pub x: i32,
+    pub y: i32,
+    /// Its contents, without the title bar and the borders, as large as they are at 100%: on a screen of another
+    /// scale the window holds as much
+    pub width: i32,
+    pub height: i32,
+}
+
 /// A sound setting's default: the system's own sound, as the app always had.
 const SYSTEM_SOUND: &str = "system";
 
@@ -243,6 +257,10 @@ pub struct AppSettings {
     /// there: they are windows of the app's laid on the desktop.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub desktop_widgets: Vec<DesktopWidget>,
+    /// Windows: where the main window opens, as it was left. None until it is moved or resized: until then it opens
+    /// near the tray icon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_window: Option<WindowPlace>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -278,6 +296,7 @@ impl Default for AppSettings {
             admin_banner_dismissed: false,
             device_order: Vec::new(),
             desktop_widgets: Vec::new(),
+            main_window: None,
             extra: Map::new(),
         }
     }
@@ -436,6 +455,7 @@ impl AppSettings {
                     }
                     _ => false,
                 },
+                "MainWindow" => v.is_null() || set(&mut s.main_window, window_from(v).map(Some)),
                 _ => {
                     s.extra.insert(key.clone(), v.clone());
                     true
@@ -725,6 +745,14 @@ fn widget_from(value: &Value) -> Option<DesktopWidget> {
     })
 }
 
+/// The main window's place as the file has it: the whole of it or none.
+fn window_from(value: &Value) -> Option<WindowPlace> {
+    let fields = value.as_object()?;
+    let number = |key: &str| fields.get(key).and_then(int);
+    let place = WindowPlace { x: number("X")?, y: number("Y")?, width: number("Width")?, height: number("Height")? };
+    (place.width > 0 && place.height > 0).then_some(place)
+}
+
 fn device_from(fields: &Map<String, Value>) -> (DeviceSettings, bool) {
     let mut d = DeviceSettings::default();
     let mut clean = true;
@@ -997,6 +1025,28 @@ mod tests {
         let (mut many, _) = AppSettings::from_value(&serde_json::json!({ "DesktopWidgets": many }));
         many.normalize();
         assert_eq!(many.desktop_widgets.len(), DESKTOP_WIDGETS);
+    }
+
+    #[test]
+    fn the_main_windows_place_is_written_once_it_has_one_and_read_whole_or_not_at_all() {
+        assert!(!serde_json::to_string(&AppSettings::default()).unwrap().contains("MainWindow"));
+        let place = WindowPlace { x: -1200, y: 40, width: 440, height: 430 };
+        let left = AppSettings { main_window: Some(place), ..Default::default() };
+        let value = serde_json::to_value(&left).unwrap();
+        assert_eq!(value["MainWindow"], serde_json::json!({ "X": -1200, "Y": 40, "Width": 440, "Height": 430 }));
+        let (read, clean) = AppSettings::from_value(&value);
+        assert!(clean && read.extra.is_empty());
+        assert_eq!(read, left);
+        // Half a place, no size or no place at all: the window opens where it does at first, the rest is read
+        for wrong in [
+            serde_json::json!({ "X": 5, "Y": 5 }),
+            serde_json::json!({ "X": 5, "Y": 5, "Width": 0, "Height": 430 }),
+            serde_json::json!("left"),
+        ] {
+            let (read, clean) = AppSettings::from_value(&serde_json::json!({ "MainWindow": wrong, "LowPercent": 30 }));
+            assert!(!clean);
+            assert_eq!((read.main_window, read.low_percent), (None, 30));
+        }
     }
 
     #[test]

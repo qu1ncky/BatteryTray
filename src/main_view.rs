@@ -14,7 +14,7 @@ use crate::list_diff::{self, Step};
 use crate::loc::{self, t};
 use crate::reading::DeviceKind;
 use crate::rows::DeviceRow;
-use crate::settings::{AppSettings, WidgetKind, WidgetSize, DESKTOP_WIDGETS, MENU_BAR_DEVICES};
+use crate::settings::{AppSettings, WidgetKind, WidgetSize, WindowPlace, DESKTOP_WIDGETS, MENU_BAR_DEVICES};
 use crate::sounds::{self, Choice, Event};
 use crate::theme;
 use crate::update_service::Status;
@@ -54,6 +54,8 @@ pub struct MainView {
     sounds: RefCell<Vec<Choice>>,
     /// The picture the icon window shows: the file picked or dropped there, read. Nothing is kept of it until "Done"
     candidate: RefCell<Option<(PathBuf, icons::Picture)>>,
+    /// Where it was opened
+    opened: WindowPlace,
     /// Keeps "N min ago" fresh
     _clock: slint::Timer,
 }
@@ -73,6 +75,7 @@ impl MainView {
             hidden: Rc::new(VecModel::default()),
             sounds: RefCell::new(Vec::new()),
             candidate: RefCell::new(None),
+            opened: gui::fit_place(app.settings.main_window.unwrap_or_else(|| gui::corner_place(440, 640))),
             _clock: slint::Timer::default(),
             ui,
         };
@@ -95,15 +98,15 @@ impl MainView {
         view.refresh(&app.rows(), &app.settings);
         view.refresh_update(&app.update_status());
 
-        // First shown in the bottom right corner, near the tray icon
-        let area = gui::primary_work_area();
-        let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0;
-        let (w, h) = ((440.0 + 16.0) * scale, (640.0 + 40.0) * scale);
-        view.ui.window().set_position(slint::PhysicalPosition::new(
-            area.right - w as i32 - (12.0 * scale) as i32,
-            area.bottom - h as i32 - (12.0 * scale) as i32,
-        ));
+        let WindowPlace { x, y, width, height } = view.opened;
+        view.ui.window().set_position(slint::PhysicalPosition::new(x, y));
+        view.ui.window().set_size(slint::LogicalSize::new(width as f32, height as f32));
         Ok(view)
+    }
+
+    /// Where the user has put the window since it opened; None when it stands as it was opened.
+    pub fn moved_to(&self) -> Option<WindowPlace> {
+        gui::place_of(self.ui.window()).filter(|now| !gui::same_place(*now, self.opened))
     }
 
     /// The app mode changed (Windows', or the theme picked in the settings): the window and its title bar follow it.
