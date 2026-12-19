@@ -1,5 +1,6 @@
-//! Logitech headsets that speak "Centurion" instead of HID++ - G PRO X 2 LIGHTSPEED, G522 LIGHTSPEED, G PRO X 3
-//! LIGHTSPEED, ASTRO A20 X - and the ASTRO A50 Gen 4 base station, which still carries Astro's own vendor ID.
+//! Logitech headsets that speak "Centurion" instead of HID++ - G PRO X 2 LIGHTSPEED, G522 LIGHTSPEED, G325
+//! LIGHTSPEED, G PRO X 3 LIGHTSPEED, ASTRO A20 X - and the ASTRO A50 Gen 4 base station, which still carries Astro's
+//! own vendor ID.
 //!
 //! Centurion, on the vendor collection FFA0:0001, 64-byte reports both ways:
 //! - A frame is `prefix, length, flags, payload`: the prefix is report 51 on the PRO X 2 and report 50 with the
@@ -30,11 +31,13 @@
 //!
 //! Facts from HeadsetControl (github.com/Sapd/HeadsetControl: lib/devices/protocols/logitech_centurion_protocol.hpp,
 //! logitech_gpro_x2_lightspeed.hpp, logitech_g522_lightspeed.hpp, logitech_gpro_x3_lightspeed.hpp,
-//! logitech_astro_a50_gen4.hpp, the captured frames in tests/test_protocols.cpp, pull request 641 for the A20 X and
-//! issue 539 for a PRO X 2 owner's captures), Solaar (github.com/pwr-Solaar/Solaar: lib/logitech_receiver/base.py,
-//! device.py, centurion.py), eh-fifty (github.com/tdryer/eh-fifty) and AstroBar (github.com/nichtlegacy/AstroBar)
-//! for the A50 Gen 4; what is said of the A50 Gen 3 is from OpenAstroCC (github.com/BenStein1/OpenAstroCC,
-//! docs/GEN3-IMPLEMENTATION-GUIDE.md) and Wireless-Device-Battery-Monitor
+//! logitech_astro_a50_gen4.hpp, the captured frames in tests/test_protocols.cpp, pull request 641 for the A20 X,
+//! issue 539 for a PRO X 2 owner's captures, issue 581 and pull request 671 for two G325 owners' captures), HaloBattery
+//! (github.com/HeyOkay/HaloBattery, issue 232: a third G325 owner, on Windows, with the request of issue 581 as it
+//! is and the second level byte, which was G HUB's number), Solaar (github.com/pwr-Solaar/Solaar:
+//! lib/logitech_receiver/base.py, device.py, centurion.py), eh-fifty (github.com/tdryer/eh-fifty) and AstroBar
+//! (github.com/nichtlegacy/AstroBar) for the A50 Gen 4; what is said of the A50 Gen 3 is from OpenAstroCC
+//! (github.com/BenStein1/OpenAstroCC, docs/GEN3-IMPLEMENTATION-GUIDE.md) and Wireless-Device-Battery-Monitor
 //! (github.com/krisgfx9/Wireless-Device-Battery-Monitor, src/drivers/astro.cpp and pull request 2329). Own
 //! implementation. Read-only: only functions that read are sent. Not yet verified on hardware by this project.
 
@@ -57,6 +60,16 @@ pub static SPECS: &[Spec] = &[
         name: "Logitech G522 LIGHTSPEED",
         vid: 0x046D,
         pids: &[0x0B18],
+        page: 0xFFA0,
+        usage: 0x0001,
+        query: |io| behind_receiver(io, ADDRESSED),
+        ..Spec::HEADSET
+    },
+    Spec {
+        key: "logitech-g325",
+        name: "Logitech G325 LIGHTSPEED",
+        vid: 0x046D,
+        pids: &[0x0B21],
         page: 0xFFA0,
         usage: 0x0001,
         query: |io| behind_receiver(io, ADDRESSED),
@@ -238,7 +251,7 @@ fn ask_headset(io: &mut Io, prefix: &[u8], bridge: u8, feature: u8, function: u8
 
 /// A headset behind its receiver: find the bridge on the receiver, the battery feature on the headset, then ask
 /// it. Three exchanges a poll, as nothing is kept between polls; the indexes differ by model (the battery is
-/// feature 4 on a PRO X 2, 5 on a PRO X 3, 6 on an A20 X).
+/// feature 4 on a PRO X 2, 5 on a PRO X 3, 6 on an A20 X, 7 on a G325).
 fn behind_receiver(io: &mut Io, prefix: &[u8]) -> sys::Result<State> {
     let Reply::Data(found) = ask_directly(io, prefix, ROOT, GET_FEATURE, &BRIDGE.to_be_bytes())? else {
         return Ok(off());
@@ -467,6 +480,25 @@ mod tests {
         let level = [0x03, 0x10, 0x00, 0x06, 0x00, 0x06, 0x06, 0x4E, 0x50, 0x00];
         assert_eq!(bridged_reply(&level, BRIDGE_AT, 0x06, GET_LEVEL), Reply::Data(vec![0x4E, 0x50, 0x00]));
         assert_eq!(battery_state(&[0x4E, 0x50, 0x00]), state(true, Some(78), false));
+    }
+
+    #[test]
+    fn a_g325_answers_from_feature_7() {
+        assert_eq!(
+            bridged_request(ADDRESSED, BRIDGE_AT, 0x07, GET_LEVEL, &[]),
+            [0x50, 0x23, 0x08, 0x00, 0x03, 0x16, 0x00, 0x03, 0x00, 0x07, 0x06]
+        );
+        // An owner's capture, 90% on battery: the whole frame, with our software ID where the capture has A
+        let level = report(ADDRESSED, &[0x03, 0x10, 0x00, 0x06, 0x00, 0x07, 0x06, 0x5A, 0x5A, 0x00]);
+        assert_eq!(level[..14], [0x50, 0x23, 0x0B, 0x00, 0x03, 0x10, 0x00, 0x06, 0x00, 0x07, 0x06, 0x5A, 0x5A, 0x00]);
+        let reply = bridged_reply(payload(ADDRESSED, &level).unwrap(), BRIDGE_AT, 0x07, GET_LEVEL);
+        assert_eq!(reply, Reply::Data(vec![0x5A, 0x5A, 0x00]));
+        assert_eq!(battery_state(&[0x5A, 0x5A, 0x00]), state(true, Some(90), false));
+        // On its charger at 89% and when it has charged to the full: the state stays 2
+        assert_eq!(battery_state(&[0x59, 0x5A, 0x02]), state(true, Some(89), true));
+        assert_eq!(battery_state(&[0x64, 0x64, 0x02]), state(true, Some(100), true));
+        // The first byte is the finer level. The second goes in tens and is what G HUB shows: 40 here
+        assert_eq!(battery_state(&[0x2C, 0x28, 0x00]), state(true, Some(44), false));
     }
 
     #[test]
