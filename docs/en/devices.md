@@ -20,7 +20,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 | **Razer Barracuda X** (2022) | USB-C 2.4 GHz dongle `1532:0550` or `1532:0552` | ✅ Tested |
 | **Razer BlackShark V3 Pro** | 2.4 GHz dongle `1532:0577` | ✅ Tested |
 | **Razer** BlackShark V2 HyperSpeed, BlackShark V2 Pro (2020 and 2023), BlackShark V3, BlackShark V3 X HyperSpeed, Kraken V4 / V4 Pro, Kraken Kitty V3 Pro, Barracuda Pro | receiver or cable | Supported |
-| **Logitech G** G533, G535, G633 / G635 / G733 / G933 / G935, G PRO / PRO X Wireless, G PRO X 2 LIGHTSPEED, G PRO X 3 LIGHTSPEED, G522 LIGHTSPEED, G930 | receiver | Supported |
+| **Logitech G** G533, G535, G633 / G635 / G733 / G933 / G935, G PRO / PRO X Wireless, G PRO X 2 LIGHTSPEED, G PRO X 3 LIGHTSPEED, G522 LIGHTSPEED, G325 LIGHTSPEED, G930 | receiver | Supported |
 | **ASTRO** A50 (Gen 4, Gen 5), A50 X, A20 X | base station, transmitter or cable | Supported |
 | **SteelSeries Arctis Nova 5** | receiver `1038:2232` | ✅ Tested |
 | **SteelSeries Arctis** 1, 7, 9, Pro Wireless, 7+, Nova 3P, Nova 7 (7X, 7P, Gen 2), Nova Pro Wireless, Nova Pro Omni, Nova Elite, GameBuds | receiver or base station | Supported |
