@@ -86,6 +86,7 @@
 | Клавиатуры на приёмниках CompX «BY»: **MCHOSE** (K99 V2, G75 Pro, X75, G87, K87 и другие), **AULA** (F75, F75 Max, F87 Pro, F99), **VGN** (V98 Pro V3, V87 V2, N75 V2, V108), **iLovBee** B75, Redragon Horus Pro | приёмник 2,4 ГГц (`3554:FA09`, `3554:FB40`, `41E4:2001`, `258A:024F`, `258A:01BB` и другие) | Поддерживается |
 | Клавиатуры на донглах SONiX: **Attack Shark X85**, EWEADN X87, **AJAZZ** AK820 Pro / MAX / Max Plus, EPOMAKER EA75, **AULA** F87 Pro V2 / F99 MAX / F108 Pro и другие | приёмник 2,4 ГГц (`0C45:FEFE`, `0C45:FDFD`, `0C45:FEFC`, `05AC:024F`) | Поддерживается |
 | **CHERRY** MX 3.0S Wireless, MX 2.0S Wireless / WL Pro, PIXIU 75; **ATK** V75X, Z87; **VGN / VXE** S99, V98 Pro, N75 Pro, VXE75, V87 на приёмнике `320F:5088`; AJAZZ AK992; Attack Shark X98; URX Core75; MCHOSE K87 V3; **Alienware** Pro Wireless Gaming Keyboard | приёмник 2,4 ГГц или кабель | Поддерживается |
+| **ATK A87 Ultra** | приёмник 2,4 ГГц `373B:1242` или кабель `373B:1241` | Поддерживается |
 | **SteelSeries** Apex Pro TKL Wireless Gen 3 | приёмник `1038:1644` или кабель | Поддерживается |
 | **Apple Magic Keyboard** (2015, 2021, USB-C; с Touch ID и с цифровой панелью), *только Windows* (macOS показывает её заряд сама) | Bluetooth | Поддерживается |
 
