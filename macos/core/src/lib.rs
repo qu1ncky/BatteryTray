@@ -28,7 +28,7 @@ static NOTIFY: OnceLock<Notify> = OnceLock::new();
 #[no_mangle]
 pub unsafe extern "C" fn bt_init(notify: extern "C" fn()) {
     std::panic::set_hook(Box::new(|info| log::write(&format!("panic: {info}"))));
-    let _ = NOTIFY.set(Arc::new(move || notify()));
+    let _ = NOTIFY.set(Arc::new(notify));
 }
 
 /// Runs a command (JSON) and returns the answer (JSON), which the caller frees with `bt_free`.

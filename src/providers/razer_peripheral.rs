@@ -1,4 +1,4 @@
-//! Razer wireless mice and keyboards, through their receiver or cable, with the protocol OpenRazer uses
+//! Razer wireless mice, keyboards and controllers, through their receiver or cable, with the protocol OpenRazer uses
 //! (github.com/openrazer/openrazer, driver/razercommon.c, razerchromacommon.c):
 //! a 90-byte feature report (report ID 0) on interface 0 (mice; 3 on the newest ones) or 2/3 (keyboards):
 //!   [0] status  [1] transaction id  [2..3] remaining packets  [4] protocol 0  [5] data size  [6] class  [7] id
@@ -7,6 +7,9 @@
 //! Reply status 02 = ok, 01 = busy, 04 = timeout (mouse off), 05 = not supported. The transaction id and the wait
 //! between set and get differ per device; the table is OpenRazer's, and for the models it has no release for yet,
 //! what the pull requests of their owners use. Read-only; not yet verified on hardware here.
+//! The Wolverine V3 Pro 8K PC takes the same report on interface 1 under report ID 0A, and wants 30 ms before every
+//! transfer: asked faster, its receiver stops answering for about a second. Read on both of its connections by
+//! wolverine-ctl (github.com/ShawnMcCool/wolverine-ctl, SOURCES.md); charging is 1, or 4 when fast.
 
 use super::{group_by, one_per_id, secs, sleep_ms, Provider};
 use crate::hid::{self, HidDevice, HidInfo};
@@ -25,6 +28,10 @@ struct Model {
     wireless: bool,
     tid: u8,
     interface: i32,
+    /// The feature report's ID: 0 for all but the controllers
+    report_id: u8,
+    /// What is waited before each request
+    pause_ms: u64,
     wait_ms: u64,
     query_charging: bool,
 }
@@ -37,6 +44,8 @@ const fn mouse(key: &'static str, name: &'static str, wireless: bool, tid: u8, w
         wireless,
         tid,
         interface: 0,
+        report_id: 0,
+        pause_ms: 0,
         wait_ms: wait_us.div_ceil(1000),
         query_charging: charging,
     }
@@ -60,8 +69,20 @@ const fn k(key: &'static str, name: &'static str, wireless: bool, tid: u8, inter
         wireless,
         tid,
         interface,
+        report_id: 0,
+        pause_ms: 0,
         wait_ms: wait_us.div_ceil(1000),
         query_charging: true,
+    }
+}
+
+const fn pad(key: &'static str, name: &'static str, wireless: bool) -> Model {
+    Model {
+        kind: DeviceKind::Gamepad,
+        interface: 1,
+        report_id: 0x0A,
+        pause_ms: 30,
+        ..mouse(key, name, wireless, 0x1F, 30000, true)
     }
 }
 
@@ -169,10 +190,18 @@ static MODELS: &[(u16, Model)] = &[
     (0x027B, k("pro-type-ultra", "Pro Type Ultra", true, 0x9F, 2, 4900)),
     (0x02C4, k("pro-type-ergo", "Pro Type Ergo", false, 0x1F, 3, 600)),
     (0x02C2, k("pro-type-ergo", "Pro Type Ergo", true, 0x9F, 2, 4900)),
+    (0x0A57, pad("wolverine-v3-pro-8k", "Wolverine V3 Pro 8K", false)),
+    (0x0A59, pad("wolverine-v3-pro-8k", "Wolverine V3 Pro 8K", true)),
 ];
 
 fn model(pid: u16) -> Option<&'static Model> {
     MODELS.iter().find(|(p, _)| *p == pid).map(|(_, m)| m)
+}
+
+/// Whether this device is listed here: XInput sees the controllers too.
+#[cfg(windows)]
+pub fn lists(vid: u16, pid: u16) -> bool {
+    vid == RAZER_VID && model(pid).is_some()
 }
 
 pub struct RazerPeripheralProvider;
@@ -244,24 +273,33 @@ fn query(model: &Model, candidates: &[&HidInfo]) -> DeviceReading {
     reading
 }
 
+/// The report that asks for a value: two zero arguments.
+fn request(model: &Model, class: u8, id: u8) -> Vec<u8> {
+    let mut request = vec![0u8; REPORT_LENGTH];
+    request[0] = model.report_id;
+    request[2] = model.tid;
+    request[6] = 0x02; // data size
+    request[7] = class;
+    request[8] = id;
+    request[89] = request[3..=88].iter().fold(0, |crc, &b| crc ^ b); // report bytes 2..87
+    request
+}
+
 /// Sends one command and returns its reply arguments, or None (no reply, timeout, not supported).
 fn command(dev: &HidDevice, model: &Model, class: u8, id: u8) -> Option<Vec<u8>> {
     for attempt in 0..3 {
         if attempt > 0 {
             sleep_ms(10);
         }
-        let mut request = vec![0u8; REPORT_LENGTH];
-        request[2] = model.tid;
-        request[6] = 0x02; // data size
-        request[7] = class;
-        request[8] = id;
-        request[89] = request[3..=88].iter().fold(0, |crc, &b| crc ^ b); // report bytes 2..87
-        if !dev.set_feature(&request) {
+        if model.pause_ms > 0 {
+            sleep_ms(model.pause_ms);
+        }
+        if !dev.set_feature(&request(model, class, id)) {
             return None;
         }
 
         sleep_ms(model.wait_ms.max(1));
-        let reply = dev.get_feature(0)?;
+        let reply = dev.get_feature(model.report_id)?;
         if reply.len() < REPORT_LENGTH {
             return None;
         }
@@ -272,4 +310,29 @@ fn command(dev: &HidDevice, model: &Model, class: u8, id: u8) -> Option<Vec<u8>>
         return matches!(reply[1], 0x02 | 0x01).then(|| reply[9..89].to_vec());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_controller_is_asked_under_its_own_report_id() {
+        for pid in [0x0A57, 0x0A59] {
+            let pad = model(pid).unwrap();
+            assert_eq!((pad.kind, pad.interface, pad.wireless), (DeviceKind::Gamepad, 1, pid == 0x0A59));
+            let asked = request(pad, 0x07, 0x80);
+            assert_eq!(asked.len(), REPORT_LENGTH);
+            assert_eq!(asked[..9], [0x0A, 0x00, 0x1F, 0x00, 0x00, 0x00, 0x02, 0x07, 0x80]);
+            // 02 ^ 07 ^ 80
+            assert_eq!(asked[89], 0x85);
+        }
+    }
+
+    #[test]
+    fn mice_and_keyboards_are_asked_without_a_report_id() {
+        for (pid, model) in MODELS.iter().filter(|(_, m)| m.kind != DeviceKind::Gamepad) {
+            assert_eq!((request(model, 0x07, 0x84)[0], model.pause_ms), (0, 0), "{pid:04X}");
+        }
+    }
 }
