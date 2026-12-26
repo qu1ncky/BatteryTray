@@ -17,6 +17,8 @@
 //! What the strip still does by itself: it follows the notification area (an icon came or went) and the taskbar's
 //! scale, moves to the new taskbar when Explorer starts again (the old one takes the strip's window with it), and
 //! gives way when the apps' buttons reach it: first down to the one device that needs charging most, then away.
+//! Another program's window on the taskbar (a network meter such as TrafficMonitor, which stands at the same place)
+//! is stepped over: the strip goes to its far side (#105).
 //!
 //! A child window ties its thread's input to its parent's: while one of the two threads is busy, the other gets no
 //! mouse. So the strip lives on a thread of its own that does nothing else, and neither the app's windows nor the
@@ -27,7 +29,7 @@ use crate::view::Tone;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use windows::core::{w, PCWSTR, PWSTR};
+use windows::core::{w, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW, GdiFlush, GetSysColor,
@@ -51,15 +53,16 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW, FindWindowExW,
-    FindWindowW, GetMessageW, GetTopWindow, GetWindowRect, GetWindowThreadProcessId, IsWindow, KillTimer, LoadCursorW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterShellHookWindow, RegisterWindowMessageW, SendMessageW,
-    SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW, UpdateLayeredWindow, CW_USEDEFAULT,
-    EVENT_OBJECT_LOCATIONCHANGE, HWND_TOP, IDC_ARROW, MA_NOACTIVATE, MSG, SPI_GETHIGHCONTRAST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ULW_ALPHA,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
-    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW, EnumChildWindows,
+    FindWindowExW, FindWindowW, GetMessageW, GetTopWindow, GetWindowRect, GetWindowThreadProcessId, IsWindow,
+    IsWindowVisible, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterShellHookWindow,
+    RegisterWindowMessageW, SendMessageW, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW,
+    UpdateLayeredWindow, CW_USEDEFAULT, EVENT_OBJECT_LOCATIONCHANGE, HWND_TOP, IDC_ARROW, MA_NOACTIVATE, MSG,
+    SPI_GETHIGHCONTRAST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ULW_ALPHA, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Sizes in Windows' own pixels at 100%. A taskbar item's: on a 48 px taskbar its hover target is 40 px high with
@@ -192,34 +195,44 @@ impl Bar {
         }
     }
 
+    /// What a strip `width` wide stands against: the notification area's edge, or that of the last of `others` in its
+    /// way, the windows other programs have on the taskbar.
+    pub fn edge(&self, others: &[RECT], width: i32) -> i32 {
+        let right = self.tray_on_right();
+        let mut edge = if right { self.tray.left } else { self.tray.right };
+        // Each step goes past one of them for good
+        for _ in 0..others.len() {
+            let (x, _) = self.origin(edge, width, 0);
+            let Some(other) = others.iter().find(|o| o.left < x + width && o.right > x) else { break };
+            edge = if right { other.left } else { other.right };
+        }
+        edge
+    }
+
     /// How wide the strip may be: from the last app button (`taken` is its edge on the tray's side; unknown, the whole
-    /// taskbar counts as free) to the notification area, less the gaps kept on both sides.
-    pub fn room(&self, taken: Option<i32>) -> i32 {
+    /// taskbar counts as free) to `edge`, less the gaps kept on both sides.
+    pub fn room(&self, edge: i32, taken: Option<i32>) -> i32 {
         let gaps = self.px(TRAY_GAP) + taken.map_or(0, |_| self.px(BUTTONS_GAP));
         if self.tray_on_right() {
-            self.tray.left - taken.unwrap_or(self.bar.left) - gaps
+            edge - taken.unwrap_or(self.bar.left) - gaps
         } else {
-            taken.unwrap_or(self.bar.right) - self.tray.right - gaps
+            taken.unwrap_or(self.bar.right) - edge - gaps
         }
     }
 
-    /// Where a strip `width` wide and `height` high goes: against the notification area, in the middle of the
-    /// taskbar's height.
-    pub fn origin(&self, width: i32, height: i32) -> (i32, i32) {
-        let x = if self.tray_on_right() {
-            self.tray.left - self.px(TRAY_GAP) - width
-        } else {
-            self.tray.right + self.px(TRAY_GAP)
-        };
+    /// Where a strip `width` wide and `height` high goes: against `edge`, in the middle of the taskbar's height.
+    pub fn origin(&self, edge: i32, width: i32, height: i32) -> (i32, i32) {
+        let x = if self.tray_on_right() { edge - self.px(TRAY_GAP) - width } else { edge + self.px(TRAY_GAP) };
         (x, self.bar.top + (self.bar.bottom - self.bar.top - height) / 2)
     }
 }
 
-/// The whole strip while it fits, its one device while that fits, nothing after that.
-pub fn fit(room: i32, full: i32, one: i32) -> Fit {
-    if full <= room {
+/// The whole strip while it fits, its one device while that fits, nothing after that. `room` says how much there is
+/// for a width: a narrow strip may find a place a wide one doesn't.
+pub fn fit(room: impl Fn(i32) -> i32, full: i32, one: i32) -> Fit {
+    if full <= room(full) {
         Fit::Full
-    } else if one <= room {
+    } else if one <= room(one) {
         Fit::One
     } else {
         Fit::None
@@ -235,6 +248,19 @@ pub fn nearest(buttons: &[RECT], bar: &Bar) -> Option<i32> {
     } else {
         real.filter(|b| b.left >= bar.tray.right - 1).map(|b| b.left).min()
     }
+}
+
+/// Whether a window another program has on the taskbar stands in the strip's way: it is on the taskbar and has a size.
+/// One over most of the taskbar is no item on it but something laid over the whole (a tint, a picture), and stepping
+/// over it would leave the strip no place at all.
+fn in_the_way(other: &RECT, bar: &RECT) -> bool {
+    other.right > other.left
+        && other.bottom > other.top
+        && other.left < bar.right
+        && other.right > bar.left
+        && other.top < bar.bottom
+        && other.bottom > bar.top
+        && (other.right - other.left) * 2 < bar.right - bar.left
 }
 
 /// The fonts the strip's text is drawn in.
@@ -800,6 +826,8 @@ struct State {
     hooks: Vec<HWINEVENTHOOK>,
     /// Where the apps' buttons end, as the room thread last said
     taken: Option<i32>,
+    /// The windows other programs have on the taskbar
+    others: Vec<RECT>,
     room: Sender<(isize, Bar)>,
     fonts: Option<Fonts>,
     /// The rows as last laid out: measured again only when what they show changes
@@ -917,6 +945,7 @@ fn run(on_action: impl Fn(Action) + 'static, contents: Receiver<Content>, made: 
             refused: HWND::default(),
             hooks: Vec::new(),
             taken: None,
+            others: Vec::new(),
             room: room_thread(hwnd.0 as isize),
             fonts: None,
             rows: None,
@@ -1194,6 +1223,36 @@ unsafe fn find_taskbar() -> Option<(HWND, Bar)> {
     Some((taskbar, Bar { bar, tray, scale }))
 }
 
+/// The windows other programs have put on the taskbar, as the strip itself is put there: seen, and neither Explorer's
+/// nor the app's own. None while Windows doesn't tell the taskbar's children, the strip's `face` among them (with Start
+/// open): what was known then still holds.
+unsafe fn others(taskbar: HWND, face: HWND, bar: &RECT) -> Option<Vec<RECT>> {
+    unsafe extern "system" fn each(hwnd: HWND, found: LPARAM) -> BOOL {
+        (*(found.0 as *mut Vec<HWND>)).push(hwnd);
+        true.into()
+    }
+    let mut children: Vec<HWND> = Vec::new();
+    let _ = EnumChildWindows(Some(taskbar), Some(each), LPARAM(&mut children as *mut _ as isize));
+    if !children.contains(&face) {
+        return None;
+    }
+    let process = |hwnd: HWND| {
+        let mut id = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut id));
+        id
+    };
+    let (explorer, own) = (process(taskbar), process(face));
+    let theirs = children.into_iter().filter(|&hwnd| {
+        let id = process(hwnd);
+        id != 0 && id != explorer && id != own && IsWindowVisible(hwnd).as_bool()
+    });
+    let places = theirs.filter_map(|hwnd| {
+        let mut place = RECT::default();
+        GetWindowRect(hwnd, &mut place).ok().map(|()| place)
+    });
+    Some(places.filter(|place| in_the_way(place, bar)).collect())
+}
+
 /// A contrast theme's own colors: its text, and the plate and text of what is marked.
 unsafe fn contrast_colors() -> Option<(Rgb, Rgb, Rgb)> {
     let mut info = HIGHCONTRASTW { cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
@@ -1221,6 +1280,7 @@ unsafe fn watch(state: &mut State, taskbar: HWND) {
     leave(state);
     state.taskbar = taskbar;
     state.taken = None;
+    state.others.clear();
     let tray = if taskbar.is_invalid() {
         HWND::default()
     } else {
@@ -1284,6 +1344,9 @@ fn refresh(state: &mut State) {
         if state.face.is_invalid() && !settle(state, taskbar) {
             return;
         }
+        if let Some(others) = others(taskbar, state.face, &bar.bar) {
+            state.others = others;
+        }
         let height = bar.height();
         // With nothing on the air there is nothing to show: the tray icon stays, the strip goes until a device comes
         if !bar.horizontal() || height == 0 || state.content.slots.is_empty() {
@@ -1312,8 +1375,9 @@ fn refresh(state: &mut State) {
             });
         }
         let Some(rows) = state.rows.as_ref() else { return };
-        let narrow = rows.one.as_ref().map_or(i32::MAX, |one| one.1);
-        let row = match fit(bar.room(state.taken), rows.full.1, narrow) {
+        // Without the one there is nothing narrower than the whole
+        let narrow = rows.one.as_ref().map_or(rows.full.1, |one| one.1);
+        let row = match fit(|width| bar.room(bar.edge(&state.others, width), state.taken), rows.full.1, narrow) {
             Fit::Full => Some(rows.full.clone()),
             Fit::One => rows.one.clone(),
             Fit::None => None,
@@ -1324,7 +1388,7 @@ fn refresh(state: &mut State) {
         };
         // The strip's place on the screen, then in the taskbar's own coordinates, which a child's place is given in
         // (as a rectangle: mirrored where Windows runs right to left)
-        let (x, y) = bar.origin(width, height);
+        let (x, y) = bar.origin(bar.edge(&state.others, width), width, height);
         let mut corners = [POINT { x, y }, POINT { x: x + width, y: y + height }];
         MapWindowPoints(None, Some(taskbar), &mut corners);
         let (x, y) = (corners[0].x.min(corners[1].x), corners[0].y.min(corners[1].y));
@@ -1479,12 +1543,13 @@ mod tests {
         // A 48 px taskbar at 125% is 60 high: the strip is an item's 40 px, 50 here, in the middle of it
         assert_eq!(bar.height(), 50);
         // 4 px (5 here) clear of the arrow
-        assert_eq!(bar.origin(200, 50), (2200 - 5 - 200, 1385));
+        assert_eq!(bar.origin(2200, 200, 50), (2200 - 5 - 200, 1385));
+        assert_eq!(bar.edge(&[], 200), 2200);
 
         // Right to left: the notification area is at the left end, the strip to its right
         let mirrored = Bar { tray: rect(0, 1380, 360, 1440), ..bar };
         assert!(!mirrored.tray_on_right());
-        assert_eq!(mirrored.origin(200, 50), (365, 1385));
+        assert_eq!(mirrored.origin(mirrored.edge(&[], 200), 200, 50), (365, 1385));
     }
 
     #[test]
@@ -1494,7 +1559,7 @@ mod tests {
         // Hidden by itself, all but two pixels of it below the screen: the strip is its child and goes with it, at
         // the same place in it
         let hidden = Bar { bar: rect(0, 1438, 2560, 1498), tray: rect(2200, 1438, 2560, 1498), ..bar };
-        assert_eq!((hidden.height(), hidden.origin(200, 50)), (50, (2200 - 5 - 200, 1385 + 58)));
+        assert_eq!((hidden.height(), hidden.origin(2200, 200, 50)), (50, (2200 - 5 - 200, 1385 + 58)));
         // Windows 10, at the left side
         assert!(!Bar { bar: rect(0, 0, 62, 1440), tray: rect(0, 1300, 62, 1440), ..bar }.horizontal());
         // The low taskbar of a tablet: no room for an item's height
@@ -1517,7 +1582,7 @@ mod tests {
             // A glyph fits with a pixel clear above and below
             assert!(strip >= (GLYPH * scale).round() as i32 + 2, "at {scale}");
             // In the middle of the taskbar's height, the insets above and below
-            assert_eq!(small.origin(100, strip).1, top + small.px(INSET), "at {scale}");
+            assert_eq!(small.origin(1700, 100, strip).1, top + small.px(INSET), "at {scale}");
         }
     }
 
@@ -1525,12 +1590,12 @@ mod tests {
     fn the_strip_gives_way_to_the_apps_buttons() {
         let bar = bottom();
         // Nobody said where the buttons end: the whole taskbar is free
-        assert_eq!(bar.room(None), 2200 - 5);
+        assert_eq!(bar.room(2200, None), 2200 - 5);
         // The last button ends at 1555: from 8 px (10 here) after it to 4 px (5) before the arrow
-        assert_eq!(bar.room(Some(1555)), 2200 - 1555 - 15);
-        assert_eq!(fit(630, 200, 60), Fit::Full);
-        assert_eq!(fit(199, 200, 60), Fit::One);
-        assert_eq!(fit(59, 200, 60), Fit::None);
+        assert_eq!(bar.room(2200, Some(1555)), 2200 - 1555 - 15);
+        assert_eq!(fit(|_| 630, 200, 60), Fit::Full);
+        assert_eq!(fit(|_| 199, 200, 60), Fit::One);
+        assert_eq!(fit(|_| 59, 200, 60), Fit::None);
 
         // The buttons of the taskbar: Start and two apps left of the notification area, whose own are not counted
         let found = [
@@ -1545,7 +1610,40 @@ mod tests {
         assert_eq!(nearest(&found[3..], &bar), None);
         let mirrored = Bar { tray: rect(0, 1380, 360, 1440), ..bar };
         assert_eq!(nearest(&found, &mirrored), Some(1004));
-        assert_eq!(mirrored.room(Some(1004)), 1004 - 360 - 15);
+        assert_eq!(mirrored.room(360, Some(1004)), 1004 - 360 - 15);
+    }
+
+    /// A network meter stands left of the notification area, where the strip would be (#105).
+    #[test]
+    fn the_strip_steps_over_other_programs_windows() {
+        let bar = bottom();
+        let meter = rect(2080, 1385, 2198, 1435);
+        let edge = bar.edge(&[meter], 200);
+        assert_eq!((edge, bar.origin(edge, 200, 50).0), (2080, 2080 - 5 - 200));
+        // What the buttons leave is counted from there
+        assert_eq!(bar.room(edge, Some(1555)), 2080 - 1555 - 15);
+        // Two of them side by side, in whichever order they are told
+        let second = rect(1900, 1385, 2070, 1435);
+        assert_eq!(bar.edge(&[meter, second], 200), 1900);
+        assert_eq!(bar.edge(&[second, meter], 200), 1900);
+        // One farther off isn't in the way; between the two a narrow strip has a place where a wide one has none
+        let far = rect(1700, 1385, 1990, 1435);
+        assert_eq!(bar.edge(&[far], 200), 2200);
+        assert_eq!((bar.edge(&[far, meter], 60), bar.edge(&[far, meter], 200)), (2080, 1700));
+        assert_eq!(fit(|w| bar.room(bar.edge(&[far, meter], w), Some(1555)), 200, 60), Fit::One);
+        // Right to left: to its right
+        let mirrored = Bar { tray: rect(0, 1380, 360, 1440), ..bar };
+        assert_eq!(mirrored.edge(&[rect(362, 1385, 480, 1435)], 200), 480);
+    }
+
+    #[test]
+    fn only_an_item_on_the_taskbar_is_in_the_way() {
+        let bar = bottom().bar;
+        assert!(in_the_way(&rect(2080, 1385, 2198, 1435), &bar));
+        // Without a size, above the taskbar, and laid over the whole of it
+        assert!(!in_the_way(&rect(2080, 1385, 2080, 1435), &bar));
+        assert!(!in_the_way(&rect(2080, 1300, 2198, 1380), &bar));
+        assert!(!in_the_way(&bar, &bar));
     }
 
     #[test]
