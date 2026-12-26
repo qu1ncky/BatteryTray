@@ -100,6 +100,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 | **Nintendo Switch** Pro Controller, Joy-Con, *Windows only* (macOS shows them itself) | Bluetooth, once a game or Steam has switched the controller to full reports | Supported |
 | **Steam Controller** (2026) on its Puck, Steam Controller (2015) on its wireless adapter | receiver | Supported |
 | **8BitDo** Ultimate 2 Wireless, **Flydigi** Vader 5 Pro / Apex 5 / Apex 6, **GameSir** Nova 2 / Nova 2 Lite / Super Nova / Tarantula Pro, BEITONG KP40D | 2.4 GHz receiver | Supported |
+| **Razer Wolverine V3 Pro 8K PC** (`1532:0A59`, cable `0A57`) | 2.4 GHz receiver or cable | Supported |
 | NVIDIA SHIELD Controller (2017) | cable | Supported |
 | Game controllers macOS knows: Xbox, Switch Pro, MFi and others, *macOS* | Bluetooth | Supported |
 

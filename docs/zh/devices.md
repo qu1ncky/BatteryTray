@@ -100,6 +100,7 @@
 | **Nintendo Switch** Pro 手柄、Joy-Con，*仅 Windows*（macOS 自己会显示它们的电量） | 蓝牙，需在游戏或 Steam 把手柄切换到完整报告之后 | 支持 |
 | 使用 Puck 的 **Steam Controller**（2026）、使用无线适配器的 Steam Controller（2015） | 接收器 | 支持 |
 | **8BitDo** Ultimate 2 Wireless、**Flydigi** Vader 5 Pro / Apex 5 / Apex 6、**GameSir** Nova 2 / Nova 2 Lite / Super Nova / Tarantula Pro、BEITONG KP40D | 2.4 GHz 接收器 | 支持 |
+| **Razer Wolverine V3 Pro 8K PC**（`1532:0A59`，数据线 `0A57`） | 2.4 GHz 接收器或数据线 | 支持 |
 | NVIDIA SHIELD Controller（2017） | 数据线 | 支持 |
 | macOS 能识别的手柄：Xbox、Switch Pro、MFi 等，*仅 macOS* | 蓝牙 | 支持 |
 

@@ -46,7 +46,8 @@ impl Provider for XInputProvider {
             let mut caps = CapabilitiesEx::default();
             if api.capabilities.is_some_and(|get| unsafe { get(1, slot, 0, &mut caps) } == ERROR_SUCCESS)
                 && ((caps.vendor_id == 0x045E && BLUETOOTH_PIDS.contains(&caps.product_id))
-                    || super::devices::read_here(caps.vendor_id, caps.product_id))
+                    || super::devices::read_here(caps.vendor_id, caps.product_id)
+                    || super::razer_peripheral::lists(caps.vendor_id, caps.product_id))
             {
                 continue;
             }

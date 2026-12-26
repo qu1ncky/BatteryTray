@@ -100,6 +100,7 @@
 | **Nintendo Switch** Pro Controller, Joy-Con, *только Windows* (macOS показывает их заряд сама) | Bluetooth — после того как игра или Steam переключили геймпад на полные отчёты | Поддерживается |
 | **Steam Controller** (2026) со своим Puck, Steam Controller (2015) со своим беспроводным адаптером | приёмник | Поддерживается |
 | **8BitDo** Ultimate 2 Wireless, **Flydigi** Vader 5 Pro / Apex 5 / Apex 6, **GameSir** Nova 2 / Nova 2 Lite / Super Nova / Tarantula Pro, BEITONG KP40D | приёмник 2,4 ГГц | Поддерживается |
+| **Razer Wolverine V3 Pro 8K PC** (`1532:0A59`, кабель `0A57`) | приёмник 2,4 ГГц или кабель | Поддерживается |
 | NVIDIA SHIELD Controller (2017) | кабель | Поддерживается |
 | Геймпады, которые знает macOS: Xbox, Switch Pro, MFi и другие, *macOS* | Bluetooth | Поддерживается |
 
