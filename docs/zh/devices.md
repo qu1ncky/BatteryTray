@@ -86,6 +86,7 @@
 | 使用 CompX “BY” 接收器的键盘：**MCHOSE**（K99 V2、G75 Pro、X75、G87、K87 等）、**AULA**（F75、F75 Max、F87 Pro、F99）、**VGN**（V98 Pro V3、V87 V2、N75 V2、V108）、**iLovBee** B75、Redragon Horus Pro | 2.4 GHz 接收器（`3554:FA09`、`3554:FB40`、`41E4:2001`、`258A:024F`、`258A:01BB` 等） | 支持 |
 | 使用 SONiX 接收器的键盘：**Attack Shark X85**、EWEADN X87、**AJAZZ** AK820 Pro / MAX / Max Plus、EPOMAKER EA75、**AULA** F87 Pro V2 / F99 MAX / F108 Pro 等 | 2.4 GHz 接收器（`0C45:FEFE`、`0C45:FDFD`、`0C45:FEFC`、`05AC:024F`） | 支持 |
 | **CHERRY** MX 3.0S Wireless、MX 2.0S Wireless / WL Pro、PIXIU 75；**ATK** V75X、Z87；使用接收器 `320F:5088` 的 **VGN / VXE** S99、V98 Pro、N75 Pro、VXE75、V87；AJAZZ AK992；Attack Shark X98；URX Core75；MCHOSE K87 V3；**Alienware** Pro Wireless Gaming Keyboard | 2.4 GHz 接收器或数据线 | 支持 |
+| **ATK A87 Ultra** | 2.4 GHz 接收器 `373B:1242` 或数据线 `373B:1241` | 支持 |
 | **SteelSeries** Apex Pro TKL Wireless Gen 3 | 接收器 `1038:1644` 或数据线 | 支持 |
 | **Apple 妙控键盘**（2015、2021、USB-C；带触控 ID 和带数字小键盘的型号），*仅 Windows*（macOS 自己会显示它的电量） | 蓝牙 | 支持 |
 
@@ -100,6 +101,7 @@
 | **Nintendo Switch** Pro 手柄、Joy-Con，*仅 Windows*（macOS 自己会显示它们的电量） | 蓝牙，需在游戏或 Steam 把手柄切换到完整报告之后 | 支持 |
 | 使用 Puck 的 **Steam Controller**（2026）、使用无线适配器的 Steam Controller（2015） | 接收器 | 支持 |
 | **8BitDo** Ultimate 2 Wireless、**Flydigi** Vader 5 Pro / Apex 5 / Apex 6、**GameSir** Nova 2 / Nova 2 Lite / Super Nova / Tarantula Pro、BEITONG KP40D | 2.4 GHz 接收器 | 支持 |
+| **Razer Wolverine V3 Pro 8K PC**（`1532:0A59`，数据线 `0A57`） | 2.4 GHz 接收器或数据线 | 支持 |
 | NVIDIA SHIELD Controller（2017） | 数据线 | 支持 |
 | macOS 能识别的手柄：Xbox、Switch Pro、MFi 等，*仅 macOS* | 蓝牙 | 支持 |
 

@@ -10,6 +10,18 @@
 //!   asleep   04 TT TT FF ..               what the VGN and ATK Z87 receivers answer for a sleeping keyboard
 //! CHERRY and Akko put the sum of the bytes from the command on into TT, ATK a request counter, VGN zeros.
 //!
+//! ATK A87 Ultra on its 8K receiver 373B:1242: the 20-byte FF60:0061 collection, report ID 09 from its descriptor.
+//! Bytech's 64-byte read 87 00 00 01 .. is sent as five 20-byte frames with a 14-byte payload each:
+//!   frame    ID 66 TT II LL data.. SS     TT frames, II index from 1, LL data length, SS sum of bytes before it;
+//!                                          a 3-bit counter sits in the top bits of TT, II and LL
+//!   ack      the same header with LL's length cleared, and the sum; each frame is acknowledged
+//!   reply    87 00 00 01 00 02 LL PP ...  put together from the frames; LL level, PP's high nibble charging
+//! After the frames the dongle says nothing while the keyboard sleeps: a key press wakes it.
+//! On its cable 373B:1241 the collection is 64 bytes with report ID 09 as well: Bytech's read is one 64-byte report.
+//! An older cable 373B:1231 is the Hfd family, on the same FF60:0061 collection without report IDs:
+//!   request  00 02 96 24                  the first byte the report ID 00
+//!   reply    02 96 24 LL PP               LL level, PP nonzero while charging; on USB power it is charging anyway
+//!
 //! Semico tri-mode keyboards (Attack Shark X98, AJAZZ AK820 Max Plus) on the dongle 1A2C:8FFF or their cable:
 //! 64-byte reports without an ID on FF02:0002, request AA 55 CC 33 0E, reply AA 55 CC 33 0E LL SS, SS 0 = nothing
 //! behind the dongle.
@@ -44,10 +56,11 @@
 //! mice are in `SPECS` and asked with the other mice.
 //!
 //! Protocol facts from Wireless-Device-Battery-Monitor (src/drivers/atk_keyboard.cpp, cherry.cpp, akko.cpp,
-//! ajazz_ak992.cpp, aula_mouse.cpp, semico.cpp, via_dongle.cpp, mchose_modern.cpp; issues 324 and 886, pull request
-//! 2934), HaloBattery (providers/atk_keyboard.py, lofree.py, urx.py, alienware.py, docs/protocols.md, pull request
-//! 308), BatteryWatch (src/Providers.cs: the CHERRY frame), cherry-battery-state (cherry_battery.py: the MX 2.0S),
-//! myfinder-device-battery (engine/upstream-protocols.md: the VGN receiver, the MX 2.0S WL Pro), openajazz
+//! ajazz_ak992.cpp, aula_mouse.cpp, semico.cpp, via_dongle.cpp, mchose_modern.cpp, atk_hub.rs; issues 324, 886 and
+//! 1339; pull request 2934), HaloBattery (providers/atk_keyboard.py, lofree.py, urx.py, alienware.py,
+//! docs/protocols.md, pull request 308), BatteryWatch (src/Providers.cs: the CHERRY frame), cherry-battery-state
+//! (cherry_battery.py: the MX 2.0S), myfinder-device-battery (engine/upstream-protocols.md and
+//! engine/providers/vgn_v4_keyboard.py: the VGN receiver, the MX 2.0S WL Pro, the A87 Ultra's report ID), openajazz
 //! (PROTOCOL.md: the Semico status query) and sanshoku (steelseries/driver.go, decode.go and issue 31: the Apex, read
 //! on the keyboard on both connections). Own implementation. Not yet verified on hardware by this project, which is
 //! why the first exchange with each device goes to the log.
@@ -62,7 +75,7 @@ use crate::sys;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The mice, asked on every poll with the other mice. Nothing is published about what their receivers answer while
 /// the mouse is off.
@@ -177,6 +190,19 @@ static ROWS: &[Spec] = &[
         shared: true,
         query: aula_8k,
         ..Spec::MOUSE
+    },
+    // ---- ATK A87 Ultra (W8k, Bytech and Hfd) ----
+    // The 8K receiver's 20-byte reports are numbered by the report ID of its descriptor; its cable 1241 answers
+    // Bytech on a 64-byte collection, an older cable 1231 answers Hfd
+    Spec {
+        key: "atk-a87-ultra",
+        name: "ATK A87 Ultra",
+        vid: 0x373B,
+        pids: &[0x1242, ATK_A87_ULTRA_CABLE, ATK_A87_ULTRA_CABLE_HFD],
+        cable_pids: &[ATK_A87_ULTRA_CABLE, ATK_A87_ULTRA_CABLE_HFD],
+        accept: Some(atk_a87_collection),
+        query: atk_a87_ultra,
+        ..Spec::KEYBOARD
     },
     // ---- Semico ----
     // The dongle is Semico's generic one, sold with mice and with keyboards of other firmware families too
@@ -553,6 +579,220 @@ pub fn aula_state(battery: Option<(u8, u8)>, link: Option<bool>) -> State {
     }
 }
 
+// ---- ATK A87 Ultra: 8K receiver (W8k), cable (Bytech) and older cable (Hfd) ----
+
+const ATK_A87_ULTRA_CABLE: u16 = 0x1241;
+const ATK_A87_ULTRA_CABLE_HFD: u16 = 0x1231;
+const W8K_LEN: usize = 20;
+const W8K_DATA: usize = 14;
+const W8K_FRAME: u8 = 0x66;
+const BYTECH_LEN: usize = 64;
+/// How long one frame's acknowledgement is waited for, how many times a frame is sent for it, and how long the
+/// whole reply is waited for. The cable's answers are waited for at the same 600 ms.
+const W8K_ACK_MS: u64 = 150;
+const W8K_TRIES: usize = 3;
+const W8K_REPLY_MS: u64 = 600;
+
+/// The A87 Ultra on either connection: the FF60:0061 collection. Its cable 1241 takes 64-byte Bytech reports; its
+/// 8K receiver takes 20-byte W8k frames and its older cable Hfd's 4-byte request. The report ID is the one of the
+/// collection's descriptor (`HidInfo::output_report_id`).
+fn atk_a87_collection(info: &HidInfo) -> bool {
+    if info.usage_page != 0xFF60 || info.usage != 0x0061 {
+        return false;
+    }
+    match info.product_id {
+        ATK_A87_ULTRA_CABLE => info.input_length >= 11 && info.output_length >= BYTECH_LEN,
+        ATK_A87_ULTRA_CABLE_HFD => info.input_length >= 11 && info.output_length >= 6,
+        _ => info.input_length == W8K_LEN && info.output_length == W8K_LEN,
+    }
+}
+
+/// Bytech's 64-byte battery request for report `id`: `87` and the byte `FF` less the sum of what comes before it.
+fn atk_request(id: u8) -> [u8; BYTECH_LEN] {
+    let mut r = [0u8; BYTECH_LEN];
+    r[..5].copy_from_slice(&[id, 0x87, 0x00, 0x00, 0x01]);
+    r[BYTECH_LEN - 1] = 0xFF - r[1..BYTECH_LEN - 1].iter().fold(id, |a, &b| a.wrapping_add(b));
+    r
+}
+
+/// One 20-byte frame: `ID 66 TT II LL data.. SS`. `TT` counts the frames, `II` is the index from 1, `LL` the length of
+/// `data` and `SS` the sum of the bytes from `66` to the end of `data`; a 3-bit counter sits in the top bits of
+/// `TT`, `II` and `LL`.
+fn w8k_frame(id: u8, counter: u8, total: u8, index: u8, data: &[u8]) -> [u8; W8K_LEN] {
+    let mut r = [0u8; W8K_LEN];
+    r[..5].copy_from_slice(&[
+        id,
+        W8K_FRAME,
+        total | ((counter & 4) << 5),
+        index | ((counter & 2) << 6),
+        (data.len() as u8) | ((counter & 1) << 7),
+    ]);
+    r[5..5 + data.len()].copy_from_slice(data);
+    r[5 + data.len()] = r[1..5 + data.len()].iter().fold(0, |a: u8, &b| a.wrapping_add(b));
+    r
+}
+
+/// A frame's (total, index, data) and the counter bits of its header, when it is one and its sum is right.
+fn w8k_parse(id: u8, r: &[u8]) -> Option<(u8, u8, &[u8], [u8; 3])> {
+    let head = r.strip_prefix(&[id, W8K_FRAME])?;
+    let len = usize::from(head.get(2)? & 0x7F);
+    let data = r.get(5..5 + len)?;
+    let sum = r[1..5 + len].iter().fold(0, |a: u8, &b| a.wrapping_add(b));
+    (*r.get(5 + len)? == sum).then_some((head[0] & 0x7F, head[1] & 0x7F, data, [head[0], head[1], head[2] & 0x80]))
+}
+
+/// What answers one of the keyboard's frames: its header with the length cleared, and the sum.
+fn w8k_ack(id: u8, header: [u8; 3]) -> [u8; W8K_LEN] {
+    let mut r = [0u8; W8K_LEN];
+    r[..5].copy_from_slice(&[id, W8K_FRAME, header[0], header[1], header[2]]);
+    r[5] = r[1..5].iter().fold(0, |a: u8, &b| a.wrapping_add(b));
+    r
+}
+
+/// The first report `matches` accepts before `end`, with the timeout set for what is left of it.
+fn w8k_receive(io: &mut Io, end: Instant, matches: impl Fn(&[u8]) -> bool) -> sys::Result<Option<Vec<u8>>> {
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        io.set_timeout(left.as_millis().max(1) as u64);
+        if let Some(report) = io.receive(&matches, 64)? {
+            return Ok(Some(report));
+        }
+        if Instant::now() >= end {
+            return Ok(None);
+        }
+    }
+}
+
+/// Sends the request in five frames, acknowledging each, and puts the reply back together with the report ID in
+/// front. None when a frame is not acknowledged or the reply doesn't arrive whole.
+fn w8k_ask(io: &mut Io, id: u8) -> sys::Result<Option<Vec<u8>>> {
+    // Reports left over from before delay the first acknowledgement
+    io.drain()?;
+    let request = atk_request(id);
+    let total = request.len().div_ceil(W8K_DATA) as u8;
+    for (index, chunk) in (1u8..).zip(request.chunks(W8K_DATA)) {
+        let frame = w8k_frame(id, index & 7, total, index, chunk);
+        let Some(expected) = w8k_parse(id, &frame).map(|f| f.3) else { return Ok(None) };
+        let mut answered = false;
+        for _ in 0..W8K_TRIES {
+            if !io.send(&frame)? {
+                continue;
+            }
+            let end = Instant::now() + Duration::from_millis(W8K_ACK_MS);
+            let acked = w8k_receive(io, end, |d| {
+                w8k_parse(id, d).is_some_and(|(_, _, data, header)| data.is_empty() && header == expected)
+            })?;
+            if acked.is_some() {
+                answered = true;
+                break;
+            }
+        }
+        if !answered {
+            return Ok(None);
+        }
+    }
+    let mut reply = vec![id];
+    let mut next = 1u8;
+    let end = Instant::now() + Duration::from_millis(W8K_REPLY_MS);
+    loop {
+        let Some(raw) = w8k_receive(io, end, |d| w8k_parse(id, d).is_some_and(|f| !f.2.is_empty()))? else {
+            return Ok(None);
+        };
+        let Some((total, index, data, header)) = w8k_parse(id, &raw).filter(|f| !f.2.is_empty()) else {
+            continue;
+        };
+        io.send(&w8k_ack(id, header))?;
+        // A repeated frame is acknowledged again, but not added twice
+        if index != next {
+            continue;
+        }
+        reply.extend_from_slice(data);
+        if index == total {
+            // The packet may carry the report ID itself, as the request does
+            if reply.get(1) == Some(&id) {
+                reply.remove(0);
+            }
+            return Ok(Some(reply));
+        }
+        next += 1;
+    }
+}
+
+/// Asks the A87 Ultra: Bytech on its cable, Hfd on an older cable, the 8K receiver's W8k frames through its
+/// receiver. A sleeping keyboard answers nothing on any of them.
+fn atk_a87_ultra(io: &mut Io) -> sys::Result<State> {
+    match io.product_id() {
+        ATK_A87_ULTRA_CABLE => return atk_a87_bytech_cable(io),
+        ATK_A87_ULTRA_CABLE_HFD => return atk_a87_hfd(io),
+        _ => {}
+    }
+    let id = io.info().output_report_id;
+    if id == 0 {
+        return Ok(off());
+    }
+    Ok(match w8k_ask(io, id)? {
+        Some(reply) => atk_a87_state(&reply, id),
+        None => asleep(),
+    })
+}
+
+/// Bytech on the cable: one 64-byte report with the collection's report ID, answered with `87 00 00 01 00 02
+/// LL PP`. On USB power the keyboard is charging whether PP's nibble says so or not.
+fn atk_a87_bytech_cable(io: &mut Io) -> sys::Result<State> {
+    let id = io.info().output_report_id;
+    if id == 0 {
+        return Ok(off());
+    }
+    io.set_timeout(W8K_REPLY_MS);
+    let reply = io.ask(&atk_request(id), |d| atk_a87_reply(d, id).is_some(), 16, false)?;
+    Ok(reply.map_or_else(asleep, |r| match atk_a87_reply(&r, id) {
+        Some((level, _)) => on(level as i32, true),
+        None => off(),
+    }))
+}
+
+/// The level and charging flag of a Bytech or W8k reply: `ID 87 00 00 01 00 02 LL PP`, LL level in percent, the
+/// high nibble of PP charging. A level out of range is no reading.
+fn atk_a87_reply(reply: &[u8], id: u8) -> Option<(u8, bool)> {
+    if reply.len() < 9 || reply[0] != id || reply[1] != 0x87 {
+        return None;
+    }
+    (1..=100).contains(&reply[7]).then(|| (reply[7], reply[8] & 0xF0 != 0))
+}
+
+/// Hfd on the older cable: the request is written with report ID 00, and the answer is `02 96 24 LL PP`. A level
+/// out of range is no reading (the request read back has 0).
+fn atk_a87_hfd_reply(report: &[u8]) -> Option<(u8, bool)> {
+    (report.len() >= 5 && report[..3] == [0x02, 0x96, 0x24] && (1..=100).contains(&report[3]))
+        .then(|| (report[3], report[4] != 0))
+}
+
+/// The state of the cable's answer: the keyboard is on USB power, so it charges.
+fn atk_a87_cable_state(reply: Option<(u8, bool)>) -> State {
+    match reply {
+        Some((level, _)) => on(level as i32, true),
+        None => off(),
+    }
+}
+
+fn atk_a87_hfd(io: &mut Io) -> sys::Result<State> {
+    io.set_timeout(W8K_REPLY_MS);
+    let request = [0x00, 0x02, 0x96, 0x24];
+    let reply = io.ask(&request, |d| atk_a87_hfd_reply(d).is_some(), 16, false)?;
+    Ok(reply.map_or_else(asleep, |r| atk_a87_cable_state(atk_a87_hfd_reply(&r))))
+}
+
+/// The state of a Bytech or W8k reply.
+fn atk_a87_state(reply: &[u8], id: u8) -> State {
+    match atk_a87_reply(reply, id) {
+        Some((level, charging)) => on(level as i32, charging),
+        None => off(),
+    }
+}
+
 // ---- Semico ----
 
 const SEMICO_STATUS: [u8; 5] = [0xAA, 0x55, 0xCC, 0x33, 0x0E];
@@ -864,6 +1104,106 @@ mod tests {
     }
 
     #[test]
+    fn atk_a87_ultra_sends_bytechs_request_in_five_frames() {
+        // Frames from the A87 Ultra's owner and an A98 Ultra's owner (Wireless-Device-Battery-Monitor issue 1339)
+        let request = atk_request(0x09);
+        assert_eq!(request[..5], [0x09, 0x87, 0x00, 0x00, 0x01]);
+        assert_eq!(request[63], 0x6E);
+        let first = w8k_frame(0x09, 1, 5, 1, &request[..14]);
+        assert_eq!(
+            first,
+            [
+                0x09, 0x66, 0x05, 0x01, 0x8E, 0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x8B,
+            ]
+        );
+        let second = w8k_frame(0x09, 2, 5, 2, &request[14..28]);
+        assert_eq!(second[..5], [0x09, 0x66, 0x05, 0x82, 0x0E]);
+        assert_eq!(second[5..19], [0; 14]);
+        assert_eq!(second[19], 0xFB);
+        let (total, index, data, header) = w8k_parse(0x09, &first).unwrap();
+        assert_eq!((total, index, data.len()), (5, 1, 14));
+        assert_eq!(w8k_ack(0x09, header)[..6], [0x09, 0x66, 0x05, 0x01, 0x80, 0xEC]);
+        let header = w8k_parse(0x09, &second).unwrap().3;
+        assert_eq!(w8k_ack(0x09, header)[..6], [0x09, 0x66, 0x05, 0x82, 0x00, 0xED]);
+    }
+
+    #[test]
+    fn atk_a87_ultra_reply_frames_and_checksum() {
+        // The first reply frame the A87 Ultra's owner read: level 4A (74%)
+        let data = [0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x4A, 0x00, 0, 0, 0, 0, 0, 0];
+        let frame = w8k_frame(0x09, 3, 5, 1, &data);
+        assert_eq!(frame[..5], [0x09, 0x66, 0x05, 0x81, 0x8E]);
+        let (total, index, got, header) = w8k_parse(0x09, &frame).unwrap();
+        assert_eq!((total, index, got), (5, 1, &data[..]));
+        assert_eq!(w8k_ack(0x09, header)[..6], [0x09, 0x66, 0x05, 0x81, 0x80, 0x6C]);
+        let mut broken = frame;
+        broken[19] ^= 1;
+        assert!(w8k_parse(0x09, &broken).is_none());
+        assert!(w8k_parse(0x09, &frame[..8]).is_none());
+        assert!(w8k_parse(0x08, &frame).is_none());
+    }
+
+    #[test]
+    fn atk_a87_ultra_reports_level_and_charging() {
+        let reply = |level: u8, flags: u8| [0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, level, flags];
+        // 74% read on an A98 Ultra, 99% on an A87 Ultra; both on battery
+        assert_eq!(atk_a87_state(&reply(0x4A, 0x00), 0x09), state(true, Some(74), false));
+        assert_eq!(atk_a87_state(&reply(0x63, 0x00), 0x09), state(true, Some(99), false));
+        // The high nibble of the flags byte is the charger
+        assert_eq!(atk_a87_state(&reply(0x63, 0x10), 0x09), state(true, Some(99), true));
+        assert_eq!(atk_a87_state(&reply(0x63, 0xF0), 0x09), state(true, Some(99), true));
+        assert_eq!(atk_a87_state(&reply(0x63, 0x01), 0x09), state(true, Some(99), false));
+    }
+
+    #[test]
+    fn atk_a87_ultra_bytech_cable_reports_level_and_charges() {
+        // A cable 1241 answers the single 64-byte Bytech read; on USB power it is charging either way
+        assert_eq!(
+            atk_a87_state(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x39, 0x00], 0x09),
+            state(true, Some(57), false)
+        );
+        assert_eq!(
+            atk_a87_state(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x39, 0x10], 0x09),
+            state(true, Some(57), true)
+        );
+        assert_eq!(
+            atk_a87_cable_state(atk_a87_reply(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x39, 0x00], 0x09)),
+            state(true, Some(57), true)
+        );
+        assert_eq!(
+            atk_a87_cable_state(atk_a87_reply(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00], 0x09)),
+            off()
+        );
+    }
+
+    #[test]
+    fn atk_a87_ultra_on_the_older_cable_answers_hfd() {
+        // 02 96 24 LL PP, as Hfd's replies are laid out; PP nonzero while charging
+        assert_eq!(atk_a87_hfd_reply(&h("02 96 24 4d 00")), Some((77, false)));
+        assert_eq!(atk_a87_hfd_reply(&h("02 96 24 4d 01")), Some((77, true)));
+        assert_eq!(atk_a87_hfd_reply(&h("02 96 24 00 00")), None); // the request read back
+        assert_eq!(atk_a87_hfd_reply(&h("02 96 24 65 01")), None); // a level over 100
+        assert_eq!(atk_a87_hfd_reply(&h("02 96 23 4d 00")), None); // another command
+        assert_eq!(atk_a87_hfd_reply(&h("02 96 24 4d")[..4]), None); // no charging byte
+                                                                     // On USB power the cable reads as charging whether the flag says so or not
+        assert_eq!(atk_a87_cable_state(atk_a87_hfd_reply(&h("02 96 24 4d 00"))), state(true, Some(77), true));
+        assert_eq!(atk_a87_cable_state(atk_a87_hfd_reply(&h("02 96 24 4d 01"))), state(true, Some(77), true));
+        assert_eq!(atk_a87_cable_state(atk_a87_hfd_reply(&h("02 96 24 65 01"))), off());
+    }
+
+    #[test]
+    fn atk_a87_ultra_cut_short_or_other_replies_are_no_reading() {
+        let reply = [0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x4A, 0x00];
+        assert_eq!(atk_a87_state(&reply[..7], 0x09), off());
+        assert_eq!(atk_a87_state(&reply[..8], 0x09), off());
+        assert_eq!(atk_a87_state(&[0x09, 0x86, 0x00, 0x00, 0x01, 0x00, 0x02, 0x4A, 0x00], 0x09), off());
+        assert_eq!(atk_a87_state(&[0x08, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x4A, 0x00], 0x09), off());
+        assert_eq!(atk_a87_state(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00], 0x09), off());
+        assert_eq!(atk_a87_state(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x65, 0x00], 0x09), off());
+    }
+
+    #[test]
     fn cherry_reply_is_known_by_its_command_alone() {
         // The reply's bytes 1-2 are not known to repeat the request's
         assert_eq!(read(&CHERRY, "04 9b 00 1a 03 00 00 00 57 00", 0x0072), Some(state(true, Some(87), false)));
@@ -923,6 +1263,40 @@ mod tests {
         assert!(accepts("urx-core75", &collection(0xFF60, 0x0061, 33, "URX Core75 Wireless")));
         assert!(!accepts("urx-core75", &collection(0xFF60, 0x0061, 33, "Wireless 2.4G Dongle")));
         assert!(!accepts("urx-core75", &collection(0xFF60, 0x0061, 65, "URX Core75 Wireless")));
+    }
+
+    #[test]
+    fn atk_a87_ultra_is_the_ff60_collection_on_every_connection() {
+        let key = "atk-a87-ultra";
+        assert_eq!(row(key).pids, &[0x1242, 0x1241, 0x1231]);
+        assert_eq!(row(key).cable_pids, &[0x1241, 0x1231]);
+        let with_pid = |pid: u16, length: usize| HidInfo {
+            product_id: pid,
+            ..collection(0xFF60, 0x0061, length, "ATK A87 Ultra")
+        };
+        assert!(accepts(key, &with_pid(0x1242, 20)));
+        // Its cable 1241 is the 64-byte Bytech collection, at 9 bytes of input at least
+        assert!(accepts(
+            key,
+            &HidInfo { product_id: 0x1241, output_length: 64, ..collection(0xFF60, 0x0061, 11, "ATK A87 Ultra") }
+        ));
+        assert!(!accepts(
+            key,
+            &HidInfo { product_id: 0x1241, output_length: 33, ..collection(0xFF60, 0x0061, 64, "ATK A87 Ultra") }
+        ));
+        // An older cable 1231 is Hfd: at least 11 bytes of input and 6 of output
+        assert!(accepts(key, &with_pid(0x1231, 33)));
+        assert!(accepts(
+            key,
+            &HidInfo { product_id: 0x1231, output_length: 6, ..collection(0xFF60, 0x0061, 64, "ATK A87 Ultra") }
+        ));
+        let short = HidInfo { input_length: 10, output_length: 6, ..with_pid(0x1231, 33) };
+        assert!(!accepts(key, &short));
+        // The 8K receiver's W8k is the 20-byte collection only
+        assert!(!accepts(key, &with_pid(0x1242, 64)));
+        assert!(!accepts(key, &with_pid(0x1242, 33)));
+        assert!(!accepts(key, &HidInfo { ..collection(0xFF02, 0x0002, 20, "ATK A87 Ultra") }));
+        assert!(!accepts(key, &HidInfo { product_id: 0x1231, ..collection(0xFF60, 0x0060, 33, "ATK A87 Ultra") }));
     }
 
     #[test]
