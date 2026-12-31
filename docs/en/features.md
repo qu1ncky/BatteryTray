@@ -7,7 +7,7 @@
 ## The level always in sight
 
 - **Windows tray:** a number for the device that most needs charging: green, yellow below its reminder level, red below its critical level, blue while charging. Hover it to see every device. Windows 11 hides new tray icons under the **^** arrow: drag the icon onto the taskbar to keep it in sight.
-- **Windows taskbar:** turn on **Settings → General → Taskbar** and the first devices of your list (three by default, 1 to 5) sit on the taskbar left of the tray icons, each as its icon and level, in orange or red only when it runs low. A device running low always gets a place. Click it for the window, right-click for the tray menu.
+- **Windows taskbar:** turn on **Settings → General → Taskbar** and the first devices of your list (three by default, 1 to 5) sit on the taskbar left of the tray icons, each as its icon and level, in orange or red only when it runs low. On a transparent taskbar, pick white or black text there. A device running low always gets a place. Click it for the window, right-click for the tray menu.
 - **Mac menu bar:** the first devices of your list, three by default (**Settings → General → Menu bar**: 1 to 5), each as its icon and level, monochrome until a device runs low, then orange or red. A device running low that didn't fit takes the last place. Click it for every device's level and the commands.
 
 ## Every device in one window

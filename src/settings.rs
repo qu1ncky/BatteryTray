@@ -14,6 +14,8 @@ use std::fs;
 use std::path::PathBuf;
 
 pub const AUTO: &str = "auto";
+/// The colors the taskbar strip's text comes in, in the order the settings list them; AUTO follows the taskbar's mode.
+pub const TASKBAR_COLORS: [&str; 3] = [AUTO, "white", "black"];
 
 /// Win32 hotkey modifiers, without the registration-only MOD_NOREPEAT flag. A shortcut is kept as a Win32 virtual key
 /// and these on macOS too, where Alt is ⌥ (Option), Ctrl is ⌃ (Control) and MOD_WIN is ⌘ (Command).
@@ -239,6 +241,10 @@ pub struct AppSettings {
     /// it is a window of the app's laid over the taskbar, which nobody should find there unasked.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub taskbar_strip: bool,
+    /// Windows: the color of the strip's text and icons (TASKBAR_COLORS), for a taskbar another program made
+    /// transparent, whose mode says nothing about what is behind the text. Written only when picked.
+    #[serde(skip_serializing_if = "is_auto")]
+    pub taskbar_color: String,
     /// Version that ran last time; a different one means the app was just updated.
     pub last_run_version: Option<String>,
     pub devices: BTreeMap<String, DeviceSettings>,
@@ -263,6 +269,10 @@ pub struct AppSettings {
     pub main_window: Option<WindowPlace>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+fn is_auto(setting: &str) -> bool {
+    setting == AUTO
 }
 
 impl Default for AppSettings {
@@ -290,6 +300,7 @@ impl Default for AppSettings {
             menu_bar_devices: 3,
             menu_bar_hidden: false,
             taskbar_strip: false,
+            taskbar_color: AUTO.into(),
             last_run_version: None,
             devices: BTreeMap::new(),
             autostart_banner_dismissed: false,
@@ -407,6 +418,7 @@ impl AppSettings {
                 "MenuBarDevices" => set(&mut s.menu_bar_devices, int(v)),
                 "MenuBarHidden" => set(&mut s.menu_bar_hidden, v.as_bool()),
                 "TaskbarStrip" => set(&mut s.taskbar_strip, v.as_bool()),
+                "TaskbarColor" => set(&mut s.taskbar_color, v.as_str().map(str::to_string)),
                 "LastRunVersion" => match v {
                     Value::Null => true,
                     _ => set(&mut s.last_run_version, v.as_str().map(|t| Some(t.to_string()))),
@@ -497,6 +509,9 @@ impl AppSettings {
         }
         self.sound = self.reminder_sounds();
         self.menu_bar_devices = self.menu_bar_devices.clamp(MENU_BAR_DEVICES.0, MENU_BAR_DEVICES.1);
+        if !TASKBAR_COLORS.contains(&self.taskbar_color.as_str()) {
+            self.taskbar_color = AUTO.into();
+        }
         // A device has both of its own levels or none: one set alone (by hand) gets the other from the global ones
         let (low, critical) = (self.low_percent, self.critical_percent);
         for d in self.devices.values_mut() {
@@ -538,6 +553,15 @@ impl AppSettings {
         })();
         if let Err(e) = result {
             log::write(&format!("cannot save settings: {e}"));
+        }
+    }
+
+    /// Whether the taskbar strip's text is black, as the user picked it; None: as the taskbar's mode has it.
+    pub fn taskbar_dark_text(&self) -> Option<bool> {
+        match self.taskbar_color.as_str() {
+            "white" => Some(false),
+            "black" => Some(true),
+            _ => None,
         }
     }
 
@@ -978,6 +1002,23 @@ mod tests {
         let (on, clean) = AppSettings::from_value(&serde_json::json!({ "TaskbarStrip": true }));
         assert!(clean && on.taskbar_strip);
         assert!(serde_json::to_string(&on).unwrap().contains("\"TaskbarStrip\":true"));
+    }
+
+    #[test]
+    fn the_strips_text_follows_the_taskbar_until_a_color_is_picked() {
+        let s = AppSettings::default();
+        assert_eq!(s.taskbar_dark_text(), None);
+        assert!(!serde_json::to_string(&s).unwrap().contains("TaskbarColor"));
+        for (color, dark) in [("white", false), ("black", true)] {
+            let (mut picked, clean) = AppSettings::from_value(&serde_json::json!({ "TaskbarColor": color }));
+            picked.normalize();
+            assert!(clean && picked.taskbar_dark_text() == Some(dark));
+            assert_eq!(serde_json::to_value(&picked).unwrap()["TaskbarColor"], color);
+        }
+        // A hand edit, or a later version's color
+        let mut other = AppSettings { taskbar_color: "pink".into(), ..AppSettings::default() };
+        other.normalize();
+        assert_eq!(other.taskbar_color, AUTO);
     }
 
     #[test]

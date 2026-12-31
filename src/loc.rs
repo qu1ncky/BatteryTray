@@ -222,6 +222,9 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
     ("taskbar.show", "Показывать заряд на панели задач", "Show battery levels on the taskbar", "在任务栏上显示电量"),
     ("taskbar.where", "Слева от значков у часов", "To the left of the icons by the clock", "显示在时钟旁图标的左侧"),
     ("taskbar.devices", "Устройств на панели задач", "Devices on the taskbar", "任务栏上显示的设备数"),
+    ("taskbar.color", "Цвет текста и значков", "Text and icon color", "文字和图标颜色"),
+    ("taskbar.white", "Белый", "White", "白色"),
+    ("taskbar.black", "Чёрный", "Black", "黑色"),
     // The desktop widgets (Windows): the settings' row, the widgets' screen, a widget's menu, what a widget says
     // without devices. The macOS widgets have their own texts (macos/Widget).
     ("desktop.header", "Рабочий стол", "Desktop", "桌面"),

@@ -173,9 +173,11 @@ export component GeneralPage inherits Page {
     in property <string> language;
     // "light", "dark", or "auto" to follow Windows
     in property <string> theme;
-    // The devices' levels on the taskbar (strip.rs), and how many devices of them
+    // The devices' levels on the taskbar (strip.rs), how many devices of them, and the color of their text: 0 as the
+    // taskbar has it, 1 white, 2 black (settings.rs, TASKBAR_COLORS)
     in property <bool> taskbar-strip;
     in property <int> taskbar-devices;
+    in property <int> taskbar-color;
     // Under the row that opens the widgets' screen: what they are, or how many the desktop has
     in property <string> widgets-caption;
     in property <string> update-status;
@@ -190,6 +192,7 @@ export component GeneralPage inherits Page {
     callback theme-chosen(string);
     callback taskbar-strip-changed(bool);
     callback taskbar-devices-chosen(int);
+    callback taskbar-color-chosen(int);
     callback open-widgets();
     callback install-update();
     callback check-updates();
@@ -261,7 +264,7 @@ export component GeneralPage inherits Page {
                 checked: root.taskbar-strip;
                 toggled(on) => { root.taskbar-strip-changed(on); }
             }
-            // How many, only while they are shown: opens and closes smoothly with the switch, as the reminder's
+            // How many and in what color, only while they are shown: opens and closes smoothly with the switch, as the reminder's
             // auto-close does. Under the switch's label, not under its glyph
             Collapsible {
                 open: root.taskbar-strip;
@@ -270,11 +273,23 @@ export component GeneralPage inherits Page {
                     padding-left: 48px;
                     text: T.t("taskbar.devices");
                     Dropdown {
-                        min-width: 72px;
+                        min-width: 150px;
                         label: T.t("taskbar.devices");
                         options: ["1", "2", "3", "4", "5"];
                         current: root.taskbar-devices - 1;
                         selected(i) => { root.taskbar-devices-chosen(i + 1); }
+                    }
+                }
+                Divider { }
+                ControlRow {
+                    padding-left: 48px;
+                    text: T.t("taskbar.color");
+                    Dropdown {
+                        min-width: 150px;
+                        label: T.t("taskbar.color");
+                        options: [T.t("theme.auto"), T.t("taskbar.white"), T.t("taskbar.black")];
+                        current: root.taskbar-color;
+                        selected(i) => { root.taskbar-color-chosen(i); }
                     }
                 }
             }
