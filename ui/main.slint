@@ -43,6 +43,7 @@ export component MainWindow inherits Window {
     in property <string> language;
     in property <string> theme;
     in property <bool> taskbar-strip;
+    in property <int> taskbar-color;
     in property <int> taskbar-devices;
     // The desktop widgets: what the row that opens their screen says under its name, and on that screen their
     // pictures (drawn by Rust while the screen is open), how many the desktop has, and whether it can take more
@@ -124,6 +125,7 @@ export component MainWindow inherits Window {
     callback theme-chosen(theme: string);
     callback taskbar-strip-changed(on: bool);
     callback taskbar-devices-chosen(devices: int);
+    callback taskbar-color-chosen(index: int);
     // The widgets' screen came into sight: its pictures are wanted
     callback widgets-shown();
     // A widget of a kind (0 next, 1 rings, 2 list) and a size (0 small, 1 medium, 2 large) for the desktop
@@ -467,6 +469,7 @@ export component MainWindow inherits Window {
                     language: root.language;
                     theme: root.theme;
                     taskbar-strip: root.taskbar-strip;
+                    taskbar-color: root.taskbar-color;
                     taskbar-devices: root.taskbar-devices;
                     widgets-caption: root.widgets-caption;
                     update-status: root.update-status;
@@ -481,6 +484,7 @@ export component MainWindow inherits Window {
                     theme-chosen(theme) => { root.theme-chosen(theme); }
                     taskbar-strip-changed(on) => { root.taskbar-strip-changed(on); }
                     taskbar-devices-chosen(devices) => { root.taskbar-devices-chosen(devices); }
+                    taskbar-color-chosen(index) => { root.taskbar-color-chosen(index); }
                     open-widgets => {
                         root.show-widgets();
                         root.widgets-shown();

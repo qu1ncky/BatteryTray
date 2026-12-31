@@ -191,6 +191,7 @@ pub fn main() {
         main.set_theme(settings.theme.clone().into());
         main.set_taskbar_strip(settings.taskbar_strip);
         main.set_taskbar_devices(settings.menu_bar_devices);
+        main.set_taskbar_color(0);
         main.set_widgets_caption(t("widgets.row.about").into());
         main.set_update_status(tf("upd.uptodate", &[&version]).into());
         main.set_update_checked_text(tf("upd.checked", &[&now.format("%H:%M")]).into());

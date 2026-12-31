@@ -36,6 +36,7 @@ fn demo(light: bool) -> Content {
         urgent: Some(slot(DeviceKind::Keyboard, "≈15", Tone::Warn, false)),
         tooltip: "Razer Barracuda X: 37%\nAttack Shark R3: 62% ⚡\nRainy 75: ≈15%".into(),
         light,
+        dark_text: None,
         active: false,
     }
 }
@@ -81,6 +82,7 @@ fn readme_frame(level: i32, power: bool) -> Content {
         urgent: None,
         tooltip: String::new(),
         light: false,
+        dark_text: None,
         active: false,
     }
 }

@@ -78,6 +78,15 @@ fn family(vid: u16, pid: u16) -> Option<(&'static Family, bool)> {
     })
 }
 
+/// A mouse on the same IDs that has no level to give (EWEADN E7 and E9, issue #108): its vendor collection has 64-byte
+/// reports with an ID of their own, F0, where the others' are 64 bytes without an ID, 65 as Windows counts them. Asked
+/// in that format an E9 says 100% whatever its battery, the vendor's own app shows no level for the E7, and Windows
+/// has none over Bluetooth: it isn't listed.
+fn without_level(collections: &[HidInfo]) -> bool {
+    let mut vendor = collections.iter().filter(|i| i.usage_page == VENDOR_PAGE && i.usage == VENDOR_USAGE).peekable();
+    vendor.peek().is_some() && vendor.all(|i| i.output_length == 64 && i.input_length == 64)
+}
+
 const VENDOR_PAGE: u16 = 0xFF01;
 const VENDOR_USAGE: u16 = 0x0010;
 const REQUEST_HEAD: u8 = 0x55;
@@ -113,6 +122,12 @@ impl Provider for AjazzMouseProvider {
         let found = hid::enumerate(|v, p| family(v, p).is_some());
         for ((vid, pid), collections) in group_by(found, |i| (i.vendor_id, i.product_id)) {
             let Some((family, cable)) = family(vid, pid) else { continue };
+            // The T520 Max is told by its firmware
+            if family.firmware_id.is_none() && without_level(&collections) {
+                let product = collections.iter().find_map(|i| i.product.as_deref());
+                self.log_once((vid, pid), &collections, None, product, &[], false);
+                continue;
+            }
             // The T520 Max web driver sends 63 payload bytes. HidDevice pads to the collection's report length.
             let minimum_length = if family.firmware_id.is_some() { 64 } else { REPORT_LENGTH };
             let vendor = collections.iter().find(|i| {
@@ -430,6 +445,25 @@ mod tests {
         assert!(external_power.charging);
         assert_eq!(external_power.reported_level(true), None);
         assert_eq!(Battery { level: 100, charging: false }.reported_level(true), Some(100));
+    }
+
+    #[test]
+    fn a_mouse_with_numbered_reports_has_no_level_and_is_not_listed() {
+        let collection = |usage_page, usage, length| HidInfo {
+            usage_page,
+            usage,
+            input_length: length,
+            output_length: length,
+            ..Default::default()
+        };
+        let (mouse, other) = (collection(1, 2, 8), collection(0xFFAB, 0, 62));
+        // EWEADN E7, issue #108
+        assert!(without_level(&[mouse.clone(), collection(0xFF01, 0x10, 64), other.clone()]));
+        // AJAZZ AJ139 V2 MC
+        assert!(!without_level(&[mouse.clone(), collection(0xFF01, 0x10, 65), other.clone()]));
+        // Nothing known of its reports: no vendor collection, or one Windows keeps from the app
+        assert!(!without_level(&[mouse.clone(), other]));
+        assert!(!without_level(&[mouse, collection(0xFF01, 0x10, 0)]));
     }
 
     #[test]
