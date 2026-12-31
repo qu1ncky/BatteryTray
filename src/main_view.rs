@@ -14,7 +14,9 @@ use crate::list_diff::{self, Step};
 use crate::loc::{self, t};
 use crate::reading::DeviceKind;
 use crate::rows::DeviceRow;
-use crate::settings::{AppSettings, WidgetKind, WidgetSize, WindowPlace, DESKTOP_WIDGETS, MENU_BAR_DEVICES};
+use crate::settings::{
+    AppSettings, WidgetKind, WidgetSize, WindowPlace, DESKTOP_WIDGETS, MENU_BAR_DEVICES, TASKBAR_COLORS,
+};
 use crate::sounds::{self, Choice, Event};
 use crate::theme;
 use crate::update_service::Status;
@@ -148,6 +150,7 @@ impl MainView {
         ui.set_theme(s.theme.clone().into());
         ui.set_taskbar_strip(s.taskbar_strip);
         ui.set_taskbar_devices(s.menu_bar_devices);
+        ui.set_taskbar_color(TASKBAR_COLORS.iter().position(|c| *c == s.taskbar_color).unwrap_or(0) as i32);
         let widgets = s.desktop_widgets.len();
         let caption = if widgets == 0 { t("widgets.row.about") } else { loc::tf("widgets.row.count", &[&widgets]) };
         ui.set_widgets_caption(caption.into());
@@ -500,6 +503,11 @@ fn connect(ui: &MainWindow) {
     });
     ui.on_taskbar_devices_chosen(|devices| {
         with_app(|a| a.edit(|s| s.menu_bar_devices = devices.clamp(MENU_BAR_DEVICES.0, MENU_BAR_DEVICES.1)));
+    });
+    ui.on_taskbar_color_chosen(|index| {
+        if let Some(color) = TASKBAR_COLORS.get(index as usize) {
+            with_app(|a| a.edit(|s| s.taskbar_color = (*color).into()));
+        }
     });
     ui.on_test_alert(|| {
         with_app(|a| a.show_test_alert());

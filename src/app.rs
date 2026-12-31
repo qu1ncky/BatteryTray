@@ -1090,7 +1090,7 @@ impl App {
     }
 
     /// The taskbar strip, there while the settings say so: the same devices in the same order as the Mac's menu bar
-    /// item, in the taskbar's mode; pressed in while the app's window is open.
+    /// item, in the taskbar's mode or the color the user picked; pressed in while the app's window is open.
     fn show_on_strip(&mut self, tray: &view::TrayView) {
         if !self.settings.taskbar_strip || self.stopping {
             self.strip = None;
@@ -1126,6 +1126,7 @@ impl App {
                 urgent: tray.urgent.as_ref().map(slot),
                 tooltip: tray.tooltip.clone(),
                 light: theme::current().taskbar_light,
+                dark_text: self.settings.taskbar_dark_text(),
                 active: self.main.is_some(),
             });
         }

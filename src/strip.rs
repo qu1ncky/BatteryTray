@@ -138,8 +138,18 @@ pub struct Content {
     pub tooltip: String,
     /// The taskbar's mode
     pub light: bool,
+    /// Whether the text is black, as the user picked it; None: as the taskbar's mode has it
+    pub dark_text: Option<bool>,
     /// The app's window is open
     pub active: bool,
+}
+
+impl Content {
+    /// The colors of the strip: for a taskbar in the mode the text belongs to. The tooltip has a plate of its own and
+    /// keeps the taskbar's mode.
+    fn paint(&self, contrast: Option<(Rgb, Rgb, Rgb)>) -> Paint {
+        Paint::of(self.dark_text.unwrap_or(self.light), contrast)
+    }
 }
 
 /// What the user did on the strip.
@@ -778,7 +788,7 @@ struct Frame {
 pub fn picture(content: &Content, scale: f32, hover: bool) -> Option<(i32, i32, Vec<u8>)> {
     unsafe {
         let fonts = Fonts::new((96.0 * scale).round() as u32);
-        let paint = Paint::of(content.light, None);
+        let paint = content.paint(None);
         let (pieces, w) = measured(&content.slots, scale, &paint, &fonts);
         let h = (HEIGHT * scale).round() as i32;
         let look = if hover { Look::Hover } else { Look::Rest };
@@ -1358,7 +1368,7 @@ fn refresh(state: &mut State) {
             state.fonts = Some(Fonts::new(dpi));
         }
         let Some(fonts) = state.fonts.as_ref() else { return };
-        let paint = Paint::of(state.content.light, contrast_colors());
+        let paint = state.content.paint(contrast_colors());
         let content = &state.content;
         let laid_out =
             |r: &Rows| r.slots == content.slots && r.urgent == content.urgent && r.dpi == dpi && r.paint == paint;
@@ -1714,6 +1724,22 @@ mod tests {
         // At 125% the gaps and the shapes grow with the taskbar; a hairline stays one pixel
         let big = layout(&slots[..2], 1.25, &paint, &mut measure).0;
         assert_eq!((big[0].x, big[2].w, big[2].tall, big[5].w, big[5].tall), (11, 1, 20, 9, 15));
+    }
+
+    #[test]
+    fn the_users_text_color_stands_whatever_the_taskbars_mode() {
+        let content = |light, dark_text| Content { light, dark_text, ..Default::default() };
+        for light in [false, true] {
+            assert_eq!(content(light, None).paint(None), Paint::of(light, None));
+            assert_eq!(content(light, Some(false)).paint(None).text, (255, 255, 255));
+            assert_eq!(content(light, Some(true)).paint(None).text, (0x1A, 0x1A, 0x1A));
+        }
+        // The orange and the red are the ones that read beside that text
+        assert_eq!(content(true, Some(false)).paint(None).level(Tone::Warn), Tone::Warn.rgb(false));
+        assert_eq!(content(false, Some(true)).paint(None).level(Tone::Bad), Tone::Bad.rgb(true));
+        // A contrast theme's own colors come first
+        let theme = Some(((255, 255, 0), (0, 120, 215), (255, 255, 255)));
+        assert_eq!(content(false, Some(true)).paint(theme).text, (255, 255, 0));
     }
 
     #[test]
